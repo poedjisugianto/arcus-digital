@@ -2621,6 +2621,7 @@ export default function App() {
             targetNo: archer.targetNo,
             position: archer.position,
             wave: archer.wave,
+            sessionName: archer.sessionName || `Sesi ${archer.wave || 1}`,
             updatedAt: new Date().toISOString()
           }, { merge: true });
         });
@@ -2629,8 +2630,23 @@ export default function App() {
         console.log(`[CLIENT-BULK-UPDATE] Shuffled positions written in batch for ${updatedArchers.length} archers`);
       }
 
+      const updatedById = new Map(updatedArchers.map(a => [a.id, a]));
+      const syncedRegs = (activeEvent.registrations || []).map(r => {
+        const match = updatedById.get(r.id);
+        return match
+          ? {
+              ...r,
+              targetNo: match.targetNo,
+              position: match.position,
+              wave: match.wave,
+              sessionName: match.sessionName || `Sesi ${match.wave || 1}`
+            }
+          : r;
+      });
+
       const payload = {
-        archers: updatedArchers
+        archers: updatedArchers.map(a => sanitizeForFirestore(a)),
+        registrations: syncedRegs.map(r => sanitizeForFirestore(r))
       };
       
       await handleUpdateEvent(activeEvent.id, payload);
@@ -2744,7 +2760,7 @@ export default function App() {
         targetNo: r.targetNo || 0,
         wave: r.wave || 1
       } as Archer));
-    const combined = [...fromArchers, ...fromRegs];
+    const combined = [...fromRegs, ...fromArchers];
     return Array.from(new Map(combined.map(item => [item.id, item])).values());
   }, [activeEvent]);
 

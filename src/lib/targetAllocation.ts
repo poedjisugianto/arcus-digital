@@ -1,4 +1,4 @@
-import { ArcheryEvent, Archer, ParticipantRegistration, CategoryType, AutoTargetConfig, CategoryTargetBlock, TargetFillOrder } from '../types';
+import { ArcheryEvent, Archer, ParticipantRegistration, CategoryType, AutoTargetConfig, CategoryTargetBlock, TargetFillOrder, RegistrationStatus } from '../types';
 import { CATEGORY_LABELS } from '../constants';
 
 export interface TargetSlotResult {
@@ -9,6 +9,13 @@ export interface TargetSlotResult {
 }
 
 const DEFAULT_POSITIONS: ('A' | 'B' | 'C' | 'D')[] = ['A', 'B', 'C', 'D'];
+
+export function resolveWaveSessionName(
+  wave: number,
+  waveLabels?: Record<number, string>
+): string {
+  return waveLabels?.[wave] || `Sesi ${wave}`;
+}
 
 /**
  * Otomatis membagi total bantalan ke kategori-kategori (untuk Model 2)
@@ -76,129 +83,194 @@ export function generateDefaultCategoryBlocks(
 }
 
 /**
- * Menghitung slot bantalan berikutnya untuk satu peserta yang baru mendaftar
+ * Deduplicate peserta berdasarkan ID dan kecualikan yang berstatus REJECTED
+ */
+function buildUniqueAssignedList(
+  list: (Archer | ParticipantRegistration)[]
+): (Archer | ParticipantRegistration)[] {
+  const byId = new Map<string, Archer | ParticipantRegistration>();
+
+  list.forEach((item, idx) => {
+    if (!item || item.status === RegistrationStatus.REJECTED) return;
+    if (item.category === 'OFFICIAL' || item.category === CategoryType.OFFICIAL) return;
+    const key = item.id || `__idx_${idx}`;
+    const prev = byId.get(key);
+    if (!prev) {
+      byId.set(key, item);
+    } else if ((!prev.targetNo || prev.targetNo <= 0) && item.targetNo && item.targetNo > 0) {
+      byId.set(key, item);
+    }
+  });
+
+  return Array.from(byId.values()).filter(
+    p => Boolean(p.targetNo && p.targetNo > 0 && p.position)
+  );
+}
+
+/**
+ * Menghitung slot bantalan berikutnya untuk satu peserta.
+ * Jika semua bantalan (1..totalTargets atau startTarget..endTarget) penuh,
+ * otomatis kembali ke Bantalan pertama pada Sesi 2 (wave 2), Sesi 3, dst.
  */
 export function getNextTargetSlot(
   category: string,
   event: ArcheryEvent,
-  simulatedExistingList?: (Archer | ParticipantRegistration)[]
+  simulatedExistingList?: (Archer | ParticipantRegistration)[],
+  options?: { ignoreDisabled?: boolean }
 ): TargetSlotResult | null {
   const settings = event.settings;
-  const config = settings?.autoTargetConfig;
+  const rawConfig = settings?.autoTargetConfig;
 
-  // Jika fitur dinonaktifkan
-  if (!config || !config.enabled) return null;
+  // Jika fitur dinonaktifkan dan tidak diminta fallback manual
+  if (!options?.ignoreDisabled && (!rawConfig || !rawConfig.enabled)) return null;
 
   // Official tidak dapat nomor bantalan lomba
   if (category === 'OFFICIAL' || category === CategoryType.OFFICIAL) return null;
 
-  const totalTargets = settings.totalTargets || 10;
-  const archersPerTarget = Math.min(4, Math.max(1, config.archersPerTarget || settings.archersPerTarget || 4));
+  const config: AutoTargetConfig = rawConfig || {
+    enabled: true,
+    model: 'MODEL_1_DEDICATED_SESSION',
+    archersPerTarget: settings?.archersPerTarget || 4,
+    fillOrder: 'SEQUENTIAL',
+    assignTrigger: 'ALL_REGISTRATIONS'
+  };
+
+  const totalTargets = Math.max(1, Number(settings?.totalTargets) || 10);
+  const archersPerTarget = Math.min(
+    4,
+    Math.max(1, Number(config.archersPerTarget) || Number(settings?.archersPerTarget) || 4)
+  );
   const fillOrder: TargetFillOrder = config.fillOrder || 'PARALLEL';
   const positions = DEFAULT_POSITIONS.slice(0, archersPerTarget);
 
-  // Kumpulkan semua peserta yang sudah memiliki target di kategori ini
-  const existingList = simulatedExistingList || [
+  const rawList = simulatedExistingList || [
     ...(event.archers || []),
     ...(event.registrations || [])
   ];
+  const uniqueAssigned = buildUniqueAssignedList(rawList);
 
-  // Filter hanya yang di kategori yang sama dan sudah memiliki targetNo valid
-  const assignedInCat = existingList.filter(p => {
-    return (
-      p.category === category &&
-      p.targetNo &&
-      p.targetNo > 0 &&
-      p.position
-    );
-  });
-
-  const nextIndex = assignedInCat.length; // Index urutan pendaftar ke-(nextIndex + 1)
+  const model = config.model || 'MODEL_1_DEDICATED_SESSION';
 
   // ==========================================
   // MODEL 1: BEDA SESI / JAM PER KATEGORI
-  // Setiap kategori menggunakan Bantalan 1 s/d totalTargets
-  // Jika lebih dari kapasitas 1 sesi, otomatis masuk Sesi/Gelombang 2, 3, dst.
+  // Setiap kategori menggunakan Bantalan 1 s/d totalTargets.
+  // Setelah Bantalan totalTargets penuh, otomatis mulai dari Bantalan 1 lagi pada Sesi 2, 3, dst.
   // ==========================================
-  if (config.model === 'MODEL_1_DEDICATED_SESSION') {
+  if (model === 'MODEL_1_DEDICATED_SESSION') {
+    const assignedInCat = uniqueAssigned.filter(p => p.category === category);
+    const occupiedKeys = new Set<string>();
+    assignedInCat.forEach(p => {
+      const w = Math.max(1, Number(p.wave) || 1);
+      const t = Number(p.targetNo) || 0;
+      const pos = String(p.position || 'A').toUpperCase();
+      if (t > 0) occupiedKeys.add(`${w}_${t}_${pos}`);
+    });
+
     const waveCapacity = totalTargets * archersPerTarget;
-    const wave = Math.floor(nextIndex / waveCapacity) + 1;
-    const slotInWave = nextIndex % waveCapacity;
+    const maxSearch = assignedInCat.length + waveCapacity + 100;
 
-    let targetOffset = 0;
-    let posOffset = 0;
+    for (let slotIdx = 0; slotIdx <= maxSearch; slotIdx++) {
+      const wave = Math.floor(slotIdx / waveCapacity) + 1;
+      const slotInWave = slotIdx % waveCapacity;
 
-    if (fillOrder === 'PARALLEL') {
-      // Distribusi merata (1A, 2A, 3A... 10A, lalu 1B, 2B... 10B)
-      targetOffset = slotInWave % totalTargets;
-      posOffset = Math.floor(slotInWave / totalTargets);
-    } else {
-      // Sekuensial penuh (1A, 1B, 1C, 1D, lalu 2A, 2B...)
-      targetOffset = Math.floor(slotInWave / archersPerTarget);
-      posOffset = slotInWave % archersPerTarget;
+      let targetOffset = 0;
+      let posOffset = 0;
+
+      if (fillOrder === 'PARALLEL') {
+        targetOffset = slotInWave % totalTargets;
+        posOffset = Math.floor(slotInWave / totalTargets);
+      } else {
+        targetOffset = Math.floor(slotInWave / archersPerTarget);
+        posOffset = slotInWave % archersPerTarget;
+      }
+
+      const targetNo = 1 + targetOffset;
+      const position = positions[posOffset % positions.length] || 'A';
+      const slotKey = `${wave}_${targetNo}_${position}`;
+
+      if (!occupiedKeys.has(slotKey)) {
+        const waveLabel = resolveWaveSessionName(wave, config.waveLabels);
+        return {
+          targetNo,
+          position,
+          wave,
+          sessionName: waveLabel
+        };
+      }
     }
-
-    const targetNo = 1 + targetOffset;
-    const position = positions[posOffset % positions.length] || 'A';
-    const waveLabel = config.waveLabels?.[wave] || `Sesi ${wave}`;
-
-    return {
-      targetNo,
-      position,
-      wave,
-      sessionName: waveLabel
-    };
   }
 
   // ==========================================
   // MODEL 2: PEMBAGIAN BLOK BANTALAN BERSAMAAN
-  // Bantalan fisik dibagi per kategori (misal Putra 1-5, Putri 6-10)
+  // Bantalan fisik dibagi per kategori (misal Putra 1-5, Putri 6-10).
+  // Jika blok penuh, otomatis kembali ke bantalan awal blok pada Sesi 2, 3, dst.
   // ==========================================
-  if (config.model === 'MODEL_2_SPLIT_BLOCKS') {
-    // Ambil range bantalan kategori
+  if (model === 'MODEL_2_SPLIT_BLOCKS') {
     let block = config.categoryBlocks?.[category as CategoryType];
-    
-    // Jika belum diatur panitia, fallback hitung otomatis
+
     if (!block || !block.startTarget || !block.endTarget || block.startTarget > block.endTarget) {
-      const activeCats = Object.keys(event.settings.categoryConfigs || {}) as CategoryType[];
-      const defaultBlocks = generateDefaultCategoryBlocks(activeCats, totalTargets, event.settings.categoryConfigs as any);
-      block = defaultBlocks[category as CategoryType] || { startTarget: 1, endTarget: totalTargets, sessionName: 'Sesi Utama' };
+      const activeCats = Object.keys(event.settings?.categoryConfigs || {}) as CategoryType[];
+      const defaultBlocks = generateDefaultCategoryBlocks(
+        activeCats,
+        totalTargets,
+        event.settings?.categoryConfigs as any
+      );
+      block = defaultBlocks[category as CategoryType] || {
+        startTarget: 1,
+        endTarget: totalTargets,
+        sessionName: 'Sesi Utama'
+      };
     }
 
-    const startTarget = Math.max(1, block.startTarget);
-    const endTarget = Math.min(totalTargets, Math.max(startTarget, block.endTarget));
+    const startTarget = Math.min(totalTargets, Math.max(1, Number(block.startTarget) || 1));
+    const endTarget = Math.min(totalTargets, Math.max(startTarget, Number(block.endTarget) || totalTargets));
     const numTargetsInBlock = endTarget - startTarget + 1;
 
+    // Cek seluruh peserta non-official agar bantalan fisik di wave yang sama tidak bentrok
+    const occupiedKeys = new Set<string>();
+    uniqueAssigned.forEach(p => {
+      const w = Math.max(1, Number(p.wave) || 1);
+      const t = Number(p.targetNo) || 0;
+      const pos = String(p.position || 'A').toUpperCase();
+      if (t > 0) occupiedKeys.add(`${w}_${t}_${pos}`);
+    });
+
     const blockCapacity = numTargetsInBlock * archersPerTarget;
-    const wave = Math.floor(nextIndex / blockCapacity) + 1;
-    const slotInBlock = nextIndex % blockCapacity;
+    const maxSearch = uniqueAssigned.length + blockCapacity + 100;
 
-    let targetOffset = 0;
-    let posOffset = 0;
+    for (let slotIdx = 0; slotIdx <= maxSearch; slotIdx++) {
+      const wave = Math.floor(slotIdx / blockCapacity) + 1;
+      const slotInBlock = slotIdx % blockCapacity;
 
-    if (fillOrder === 'PARALLEL') {
-      // Distribusi merata dalam blok (misal 1A, 2A, 3A, 4A, 5A, lalu 1B, 2B..)
-      targetOffset = slotInBlock % numTargetsInBlock;
-      posOffset = Math.floor(slotInBlock / numTargetsInBlock);
-    } else {
-      // Sekuensial dalam blok (1A, 1B, 1C, 1D, lalu 2A, 2B..)
-      targetOffset = Math.floor(slotInBlock / archersPerTarget);
-      posOffset = slotInBlock % archersPerTarget;
+      let targetOffset = 0;
+      let posOffset = 0;
+
+      if (fillOrder === 'PARALLEL') {
+        targetOffset = slotInBlock % numTargetsInBlock;
+        posOffset = Math.floor(slotInBlock / numTargetsInBlock);
+      } else {
+        targetOffset = Math.floor(slotInBlock / archersPerTarget);
+        posOffset = slotInBlock % archersPerTarget;
+      }
+
+      const targetNo = startTarget + targetOffset;
+      const position = positions[posOffset % positions.length] || 'A';
+      const slotKey = `${wave}_${targetNo}_${position}`;
+
+      if (!occupiedKeys.has(slotKey)) {
+        const waveLabel = resolveWaveSessionName(wave, config.waveLabels);
+        const sessionName = block.sessionName
+          ? (wave > 1 ? `${block.sessionName} (${waveLabel})` : block.sessionName)
+          : waveLabel;
+
+        return {
+          targetNo,
+          position,
+          wave,
+          sessionName
+        };
+      }
     }
-
-    const targetNo = startTarget + targetOffset;
-    const position = positions[posOffset % positions.length] || 'A';
-    const waveLabel = config.waveLabels?.[wave] || `Sesi ${wave}`;
-    const sessionName = block.sessionName
-      ? (wave > 1 ? `${block.sessionName} (${waveLabel})` : block.sessionName)
-      : waveLabel;
-
-    return {
-      targetNo,
-      position,
-      wave,
-      sessionName
-    };
   }
 
   return null;
@@ -219,14 +291,11 @@ export function reallocateAllParticipants(
     };
   }
 
-  // Clone data
   const archers = [...(event.archers || [])];
   const registrations = [...(event.registrations || [])];
 
-  // Reset target untuk peserta lomba (kecuali OFFICIAL)
   const simulatedList: (Archer | ParticipantRegistration)[] = [];
 
-  // Group per kategori
   const cats = new Set<string>();
   archers.forEach(a => { if (a.category && a.category !== 'OFFICIAL') cats.add(a.category); });
   registrations.forEach(r => { if (r.category && r.category !== 'OFFICIAL') cats.add(r.category); });
@@ -234,13 +303,14 @@ export function reallocateAllParticipants(
   const updatedArchersMap = new Map<string, Archer>();
   const updatedRegsMap = new Map<string, ParticipantRegistration>();
 
-  // Process kategori demi kategori secara terurut
   cats.forEach(cat => {
-    // Kumpulkan peserta kategori ini, urutkan berdasarkan waktu daftar
-    const catArchers = archers.filter(a => a.category === cat).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
-    const catRegs = registrations.filter(r => r.category === cat).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+    const catArchers = archers
+      .filter(a => a.category === cat && a.status !== RegistrationStatus.REJECTED)
+      .sort((a, b) => (a.timestamp || a.createdAt || 0) - (b.timestamp || b.createdAt || 0));
+    const catRegs = registrations
+      .filter(r => r.category === cat && r.status !== RegistrationStatus.REJECTED)
+      .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
 
-    // Gabungkan dengan menjaga keunikan id
     const allInCat: (Archer | ParticipantRegistration)[] = [];
     const seenIds = new Set<string>();
 
@@ -255,12 +325,15 @@ export function reallocateAllParticipants(
       }
     });
 
-    // Alokasikan satu per satu
     allInCat.forEach(p => {
-      const slot = getNextTargetSlot(cat, {
-        ...event,
-        settings: { ...event.settings, autoTargetConfig: config }
-      }, simulatedList);
+      const slot = getNextTargetSlot(
+        cat,
+        {
+          ...event,
+          settings: { ...event.settings, autoTargetConfig: config }
+        },
+        simulatedList
+      );
 
       if (slot) {
         const allocated = {
@@ -287,3 +360,4 @@ export function reallocateAllParticipants(
     updatedRegistrations: registrations.map(r => updatedRegsMap.get(r.id) || r)
   };
 }
+

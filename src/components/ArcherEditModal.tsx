@@ -152,6 +152,10 @@ export const ArcherEditModal: React.FC<ArcherEditModalProps> = ({
 
     setIsSaving(true);
     try {
+      const finalWave = Math.max(1, Number(formData.wave) || 1);
+      const resolvedSessionName =
+        settings?.autoTargetConfig?.waveLabels?.[finalWave] || `Sesi ${finalWave}`;
+
       const updated: Archer = {
         ...archer,
         name: formData.name.trim(),
@@ -162,7 +166,8 @@ export const ArcherEditModal: React.FC<ArcherEditModalProps> = ({
         category: formData.category,
         targetNo: Number(formData.targetNo) || 1,
         position: formData.position,
-        wave: Number(formData.wave) || 1,
+        wave: finalWave,
+        sessionName: resolvedSessionName,
         phone: formData.phone.trim() || '-',
         email: formData.email.trim() || '-',
         status: formData.status,

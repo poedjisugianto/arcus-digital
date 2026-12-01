@@ -32,6 +32,12 @@ interface Props {
 
 type AllocationMode = "SMART_CLUB_SPREAD" | "SEQUENTIAL_REG" | "PURE_RANDOM";
 
+interface CategoryWaveRange {
+  wave: number;
+  startTarget: number;
+  endTarget: number;
+}
+
 interface CategoryAllocationPlan {
   category: string;
   categoryLabel: string;
@@ -39,12 +45,14 @@ interface CategoryAllocationPlan {
   targetsNeeded: number;
   startTarget: number;
   endTarget: number;
+  waveRanges: CategoryWaveRange[];
   enabled: boolean;
   assignments: {
     archer: Archer;
     targetNo: number;
     position: "A" | "B" | "C" | "D";
     wave: number;
+    sessionName: string;
   }[];
 }
 
@@ -72,9 +80,19 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
     return settings.archersPerTarget || 4;
   });
   const [startTargetNumber, setStartTargetNumber] = useState<number>(1);
+  const [maxTargets, setMaxTargets] = useState<number>(() => {
+    return Math.max(1, Number(settings.totalTargets) || 10);
+  });
   const [allocationMode, setAllocationMode] = useState<AllocationMode>("SMART_CLUB_SPREAD");
   const [onlyApproved, setOnlyApproved] = useState<boolean>(false);
   const [expandedCategory, setExpandedCategory] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setArchersPerTarget(settings.archersPerTarget || 4);
+      setMaxTargets(Math.max(1, Number(settings.totalTargets) || 10));
+    }
+  }, [isOpen, settings.totalTargets, settings.archersPerTarget]);
 
   // Active categories present in current archers list (excluding OFFICIAL)
   const availableCategories = useMemo(() => {
@@ -150,9 +168,14 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
     return slots.slice(0, Math.min(4, Math.max(1, archersPerTarget)));
   }, [archersPerTarget]);
 
-  // Live calculation of target allocations
+  const effectiveStartTarget = Math.max(1, Number(startTargetNumber) || 1);
+  const effectiveMaxTarget = Math.max(effectiveStartTarget, Number(maxTargets) || effectiveStartTarget);
+  const targetsPerWave = effectiveMaxTarget - effectiveStartTarget + 1;
+
+  // Live calculation of target allocations with automatic wrap to Target 1 (Wave 2+)
   const allocationPlan = useMemo(() => {
-    let currentTargetPointer = Math.max(1, startTargetNumber);
+    let currentTargetPointer = effectiveStartTarget;
+    let currentWave = 1;
     const plans: CategoryAllocationPlan[] = [];
     const validArchers = archers.filter(
       (a) =>
@@ -173,6 +196,7 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
           targetsNeeded: 0,
           startTarget: currentTargetPointer,
           endTarget: currentTargetPointer,
+          waveRanges: [],
           enabled: isEnabled,
           assignments: [],
         });
@@ -187,6 +211,7 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
           targetsNeeded: 0,
           startTarget: 0,
           endTarget: 0,
+          waveRanges: [],
           enabled: false,
           assignments: [],
         });
@@ -195,17 +220,13 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
 
       // Calculate targets needed for this category
       const targetsNeeded = Math.ceil(count / archersPerTarget);
-      const startTarget = currentTargetPointer;
-      const endTarget = currentTargetPointer + targetsNeeded - 1;
 
       // Arrange archers based on selected mode
       let orderedArchers: Archer[] = [];
 
       if (allocationMode === "SEQUENTIAL_REG") {
-        // Sort by registration timestamp / natural order
-        orderedArchers = [...catArchers].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+        orderedArchers = [...catArchers].sort((a, b) => (a.timestamp || a.createdAt || 0) - (b.timestamp || b.createdAt || 0));
       } else if (allocationMode === "PURE_RANDOM") {
-        // Random shuffle
         orderedArchers = [...catArchers].sort(() => Math.random() - 0.5);
       } else {
         // SMART_CLUB_SPREAD: Disperse athletes from the same club across different targets
@@ -216,17 +237,14 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
           clubMap[clubName].push(a);
         });
 
-        // Shuffle within each club bucket
         Object.keys(clubMap).forEach((club) => {
           clubMap[club] = clubMap[club].sort(() => Math.random() - 0.5);
         });
 
-        // Sort clubs by size (largest club first) to distribute evenly
         const sortedClubs = Object.keys(clubMap).sort(
           (a, b) => clubMap[b].length - clubMap[a].length
         );
 
-        // Flatten using round-robin across clubs
         const spreadList: Archer[] = [];
         let hasMore = true;
         let roundIndex = 0;
@@ -246,41 +264,70 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
         orderedArchers = spreadList;
       }
 
-      // Distribute orderedArchers across target positions (Target startTarget..endTarget, Slot A..D)
+      // Distribute orderedArchers across targets [effectiveStartTarget..effectiveMaxTarget],
+      // wrapping back to effectiveStartTarget on Wave + 1 whenever the targets in current wave are full.
       const assignments: {
         archer: Archer;
         targetNo: number;
         position: "A" | "B" | "C" | "D";
         wave: number;
+        sessionName: string;
       }[] = [];
 
+      const waveRangesMap = new Map<number, { startTarget: number; endTarget: number }>();
+      const baseZeroOffset = currentTargetPointer - effectiveStartTarget;
+
       orderedArchers.forEach((archer, idx) => {
-        const targetOffset = Math.floor(idx / archersPerTarget);
+        const targetStep = Math.floor(idx / archersPerTarget);
         const posOffset = idx % archersPerTarget;
-        const targetNo = startTarget + targetOffset;
+        const totalOffsetFromStart = baseZeroOffset + targetStep;
+
+        const wave = currentWave + Math.floor(totalOffsetFromStart / targetsPerWave);
+        const targetNo = effectiveStartTarget + (totalOffsetFromStart % targetsPerWave);
         const position = (positionSlots[posOffset] || "A") as "A" | "B" | "C" | "D";
+        const sessionName = settings.autoTargetConfig?.waveLabels?.[wave] || `Sesi ${wave}`;
+
+        const existingRange = waveRangesMap.get(wave);
+        if (!existingRange) {
+          waveRangesMap.set(wave, { startTarget: targetNo, endTarget: targetNo });
+        } else {
+          existingRange.startTarget = Math.min(existingRange.startTarget, targetNo);
+          existingRange.endTarget = Math.max(existingRange.endTarget, targetNo);
+        }
 
         assignments.push({
           archer,
           targetNo,
           position,
-          wave: 1,
+          wave,
+          sessionName,
         });
       });
+
+      const waveRanges: CategoryWaveRange[] = Array.from(waveRangesMap.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([wave, r]) => ({
+          wave,
+          startTarget: r.startTarget,
+          endTarget: r.endTarget,
+        }));
 
       plans.push({
         category: cat,
         categoryLabel: CATEGORY_LABELS[cat as CategoryType] || cat,
         archersCount: count,
         targetsNeeded,
-        startTarget,
-        endTarget,
+        startTarget: assignments[0]?.targetNo || currentTargetPointer,
+        endTarget: assignments[assignments.length - 1]?.targetNo || currentTargetPointer,
+        waveRanges,
         enabled: true,
         assignments,
       });
 
-      // Increment target pointer for the next category
-      currentTargetPointer = endTarget + 1;
+      // Advance cursor to next whole target, wrapping to effectiveStartTarget in next wave if full
+      const nextZeroOffset = baseZeroOffset + targetsNeeded;
+      currentWave = currentWave + Math.floor(nextZeroOffset / targetsPerWave);
+      currentTargetPointer = effectiveStartTarget + (nextZeroOffset % targetsPerWave);
     });
 
     return plans;
@@ -289,10 +336,12 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
     categorySequence,
     enabledCategories,
     archersPerTarget,
-    startTargetNumber,
+    effectiveStartTarget,
+    targetsPerWave,
     allocationMode,
     onlyApproved,
     positionSlots,
+    settings.autoTargetConfig?.waveLabels,
   ]);
 
   // Overall Statistics
@@ -304,10 +353,17 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
     return allocationPlan.reduce((acc, p) => acc + (p.enabled ? p.targetsNeeded : 0), 0);
   }, [allocationPlan]);
 
-  const endTargetNumber = useMemo(() => {
-    if (totalTargetsRequired === 0) return startTargetNumber;
-    return startTargetNumber + totalTargetsRequired - 1;
-  }, [startTargetNumber, totalTargetsRequired]);
+  const totalWavesRequired = useMemo(() => {
+    let maxW = 1;
+    allocationPlan.forEach((p) => {
+      if (p.enabled) {
+        p.assignments.forEach((a) => {
+          if (a.wave > maxW) maxW = a.wave;
+        });
+      }
+    });
+    return maxW;
+  }, [allocationPlan]);
 
   // Apply Changes
   const handleApply = () => {
@@ -316,7 +372,7 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
       return;
     }
 
-    const assignedMap = new Map<string, { targetNo: number; position: string; wave: number }>();
+    const assignedMap = new Map<string, { targetNo: number; position: string; wave: number; sessionName: string }>();
     allocationPlan.forEach((plan) => {
       if (plan.enabled) {
         plan.assignments.forEach((asg) => {
@@ -324,6 +380,7 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
             targetNo: asg.targetNo,
             position: asg.position,
             wave: asg.wave,
+            sessionName: asg.sessionName,
           });
         });
       }
@@ -338,6 +395,7 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
           targetNo: assignment.targetNo,
           position: assignment.position,
           wave: assignment.wave,
+          sessionName: assignment.sessionName,
         };
       }
       return a;
@@ -345,7 +403,9 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
 
     onApplyAllocation(updatedArchers);
     toast.success(
-      `Berhasil menata ${totalAllocatedArchers} atlet ke Bantalan ${startTargetNumber} s.d. ${endTargetNumber} secara otomatis!`
+      totalWavesRequired > 1
+        ? `Berhasil menata ${totalAllocatedArchers} atlet ke Bantalan ${effectiveStartTarget}–${effectiveMaxTarget} dalam ${totalWavesRequired} Sesi secara otomatis!`
+        : `Berhasil menata ${totalAllocatedArchers} atlet ke Bantalan ${effectiveStartTarget} s.d. ${effectiveMaxTarget} (Sesi 1)!`
     );
     onClose();
   };
@@ -398,7 +458,7 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
               <Sparkles className="w-4 h-4 text-arcus-red" /> Parameter Pembagian Bantalan
             </h3>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {/* Archers per Target */}
               <div className="space-y-1.5">
                 <label className="text-[10px] font-black uppercase text-slate-700 tracking-wider">
@@ -416,7 +476,7 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
                           : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
                       }`}
                     >
-                      {num} Orang ({num === 2 ? "A, B" : num === 3 ? "A, B, C" : "A..D"})
+                      {num} ({num === 2 ? "A-B" : num === 3 ? "A-C" : "A-D"})
                     </button>
                   ))}
                 </div>
@@ -429,7 +489,7 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
                 </label>
                 <div className="flex items-center">
                   <span className="bg-slate-200 text-slate-700 text-xs font-bold px-3 py-2.5 rounded-l-xl border border-r-0 border-slate-300">
-                    Bantalan
+                    Mulai
                   </span>
                   <input
                     type="number"
@@ -438,6 +498,26 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
                     value={startTargetNumber}
                     onChange={(e) => setStartTargetNumber(Math.max(1, parseInt(e.target.value) || 1))}
                     className="w-full rounded-r-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-black text-slate-900 focus:outline-none focus:border-arcus-red"
+                  />
+                </div>
+              </div>
+
+              {/* Max Target Number (wrap threshold -> Sesi 2) */}
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-black uppercase text-slate-700 tracking-wider">
+                  Batas Jumlah Bantalan
+                </label>
+                <div className="flex items-center">
+                  <span className="bg-purple-100 text-purple-800 text-xs font-bold px-3 py-2.5 rounded-l-xl border border-r-0 border-purple-200">
+                    Maks
+                  </span>
+                  <input
+                    type="number"
+                    min={effectiveStartTarget}
+                    max={200}
+                    value={maxTargets}
+                    onChange={(e) => setMaxTargets(Math.max(1, parseInt(e.target.value) || 1))}
+                    className="w-full rounded-r-xl border border-purple-200 bg-white px-3 py-2.5 text-sm font-black text-slate-900 focus:outline-none focus:border-purple-600"
                   />
                 </div>
               </div>
@@ -457,7 +537,7 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
                   }`}
                 >
                   <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  {onlyApproved ? "Hanya Status Terkonfirmasi" : "Semua Status (Lengkap)"}
+                  {onlyApproved ? "Hanya Terkonfirmasi" : "Semua Status"}
                 </button>
               </div>
             </div>
@@ -556,9 +636,9 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
                 <Target className="w-5 h-5" />
               </div>
               <div>
-                <span className="text-[8px] font-black uppercase tracking-widest text-emerald-300">Total Kebutuhan Bantalan</span>
-                <p className="text-xl font-black font-oswald text-emerald-200 leading-none mt-0.5">
-                  {totalTargetsRequired} Bantalan
+                <span className="text-[8px] font-black uppercase tracking-widest text-emerald-300">Bantalan Lapangan</span>
+                <p className="text-lg font-black font-oswald text-emerald-200 leading-none mt-0.5">
+                  Target {effectiveStartTarget} s.d. {effectiveMaxTarget}
                 </p>
               </div>
             </div>
@@ -568,9 +648,9 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
                 <Layers className="w-5 h-5" />
               </div>
               <div>
-                <span className="text-[8px] font-black uppercase tracking-widest text-indigo-300">Rentang Bantalan Lapangan</span>
+                <span className="text-[8px] font-black uppercase tracking-widest text-indigo-300">Pembagian Gelombang</span>
                 <p className="text-lg font-black font-oswald text-indigo-200 leading-none mt-0.5">
-                  {totalTargetsRequired > 0 ? `Target ${startTargetNumber} s.d. ${endTargetNumber}` : "-"}
+                  {totalTargetsRequired > 0 ? `${totalWavesRequired} Sesi` : "-"}
                 </p>
               </div>
             </div>
@@ -585,7 +665,7 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
                   Urutan Kategori &amp; Rincian Alokasi Berurutan
                 </h3>
                 <p className="text-[10px] text-slate-700 font-bold">
-                  Gunakan tombol panah (↑ / ↓) untuk mengatur urutan kategori sesuai jadwal &amp; susunan lapangan.
+                  Gunakan tombol panah (↑ / ↓) untuk mengatur urutan kategori. Setelah Bantalan {effectiveMaxTarget} penuh, peserta otomatis lanjut ke Bantalan {effectiveStartTarget} pada Sesi 2.
                 </p>
               </div>
             </div>
@@ -643,15 +723,25 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
                       </div>
 
                       {/* Right: Allocated Target Range Badge & Actions */}
-                      <div className="flex items-center gap-2 self-end sm:self-center">
+                      <div className="flex items-center gap-2 self-end sm:self-center flex-wrap justify-end">
                         {plan.enabled && plan.targetsNeeded > 0 ? (
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5 flex-wrap justify-end">
                             <span className="bg-purple-50 text-purple-700 border border-purple-200 px-2.5 py-1 rounded-xl text-[10px] font-black uppercase">
                               {plan.targetsNeeded} Bantalan
                             </span>
-                            <span className="bg-slate-900 text-white px-3 py-1 rounded-xl text-xs font-black font-oswald uppercase tracking-wider">
-                              Target {plan.startTarget === plan.endTarget ? plan.startTarget : `${plan.startTarget} - ${plan.endTarget}`}
-                            </span>
+                            {plan.waveRanges.map((wr) => (
+                              <span
+                                key={wr.wave}
+                                className={`px-3 py-1 rounded-xl text-xs font-black font-oswald uppercase tracking-wider ${
+                                  wr.wave > 1
+                                    ? "bg-indigo-700 text-white"
+                                    : "bg-slate-900 text-white"
+                                }`}
+                              >
+                                {totalWavesRequired > 1 || wr.wave > 1 ? `Sesi ${wr.wave}: ` : "Target "}
+                                {wr.startTarget === wr.endTarget ? wr.startTarget : `${wr.startTarget} - ${wr.endTarget}`}
+                              </span>
+                            ))}
                           </div>
                         ) : (
                           <span className="text-[10px] font-bold text-slate-700 italic">
@@ -693,6 +783,11 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
                                   <p className="text-[9px] text-slate-700 font-semibold truncate">{asg.archer.club || "Independen"}</p>
                                 </div>
                               </div>
+                              {asg.wave > 1 && (
+                                <span className="bg-indigo-100 text-indigo-800 border border-indigo-200 text-[9px] font-black px-1.5 py-0.5 rounded shrink-0">
+                                  Sesi {asg.wave}
+                                </span>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -708,7 +803,7 @@ export const AutoTargetAllocationModal: React.FC<Props> = ({
           <div className="bg-amber-50/80 border border-amber-200/80 rounded-2xl p-3.5 flex items-start gap-2.5 text-amber-900">
             <Info className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
             <p className="text-[10px] font-medium leading-relaxed">
-              <strong>Catatan Lapangan:</strong> Penataan otomatis ini akan menyusun nomor bantalan secara berkelanjutan tanpa ada nomor yang melompat. Atlet dapat langsung melihat nomor bantalannya di <em>Kartu Peserta</em>, lembar <em>Scoring Sheet</em>, dan <em>Live Score</em>.
+              <strong>Catatan Lapangan:</strong> Penataan otomatis ini akan mengisi Bantalan {effectiveStartTarget} s.d. {effectiveMaxTarget} pada Sesi 1. Jika seluruh bantalan tersebut penuh, pemanah berikutnya otomatis dimulai kembali dari Bantalan {effectiveStartTarget} pada <strong>Sesi 2</strong> (dan seterusnya) tanpa perlu menambah nomor bantalan secara manual.
             </p>
           </div>
         </div>

@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Search, ArrowLeft, Users, Trophy, Target, ChevronRight, Filter, CheckCircle2, Info, RefreshCw, QrCode, MessageCircle, Award, Loader2 } from 'lucide-react';
 import { ArcheryEvent, CategoryType, Archer } from '../types';
-import { CATEGORY_LABELS } from '../constants';
+import { CATEGORY_LABELS, getCategoryDisplayName } from '../constants';
 import ArcusLogo from './ArcusLogo';
 import ParticipantTicketModal from './ParticipantTicketModal';
 import { downloadArcherCertificatePdf } from '../lib/certificatePdf';
@@ -59,8 +59,12 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
   };
 
   const categories = useMemo(() => {
+    const fromConfig = event.settings?.categoryConfigs
+      ? Object.keys(event.settings.categoryConfigs).filter(cat => cat !== CategoryType.OFFICIAL)
+      : [];
+    if (fromConfig.length > 0) return fromConfig;
     return (Object.keys(CategoryType) as CategoryType[]).filter(cat => cat !== CategoryType.OFFICIAL);
-  }, []);
+  }, [event.settings?.categoryConfigs]);
 
   const archers = useMemo(() => {
     const fromArchers = (event.archers || []).filter(a => a.category !== CategoryType.OFFICIAL);
@@ -112,6 +116,19 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
 
     if (viewMode === 'ARCHERS') {
       return (list as Archer[]).sort((a, b) => {
+        if (activeCategory === 'ALL') {
+          const catA = a.category || '';
+          const catB = b.category || '';
+          if (catA !== catB) {
+            const idxA = categories.indexOf(catA);
+            const idxB = categories.indexOf(catB);
+            if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+            if (idxA !== -1) return -1;
+            if (idxB !== -1) return 1;
+            return catA.localeCompare(catB);
+          }
+        }
+
         const wA = a.wave || 1;
         const wB = b.wave || 1;
         if (wA !== wB) return wA - wB;
@@ -125,7 +142,16 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
     }
 
     return list;
-  }, [currentList, searchTerm, activeCategory, viewMode]);
+  }, [currentList, searchTerm, activeCategory, viewMode, categories]);
+
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    filteredData.forEach(item => {
+      const cat = item.category || '';
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    });
+    return counts;
+  }, [filteredData]);
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -231,12 +257,12 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
                 {categories.map(cat => (
                   <button 
                     key={cat}
-                    onClick={() => setActiveCategory(cat)}
+                    onClick={() => setActiveCategory(cat as any)}
                     className={`px-3 md:px-5 py-2 md:py-2.5 rounded-lg text-[7px] md:text-[9px] font-black uppercase tracking-widest whitespace-nowrap transition-all border ${
                       activeCategory === cat ? 'bg-arcus-red border-arcus-red text-white shadow-sm' : 'bg-white border-slate-100 text-slate-900 hover:text-arcus-red hover:border-arcus-red'
                     }`}
                   >
-                    {CATEGORY_LABELS[cat]}
+                    {getCategoryDisplayName(cat, event.settings?.categoryConfigs)}
                   </button>
                 ))}
               </div>
@@ -260,32 +286,67 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50">
-                {filteredData.map((item, idx) => (
-                  <tr key={item.id} className="group hover:bg-slate-50 transition-all">
-                    <td className="px-4 md:px-10 py-3 md:py-6">
-                      <div className={`w-8 h-8 md:w-10 md:h-10 bg-slate-100 rounded-lg md:rounded-xl flex items-center justify-center font-black font-oswald italic text-xs md:text-base text-slate-700 group-hover:text-white transition-all ${viewMode === 'ARCHERS' ? 'group-hover:bg-arcus-red' : 'group-hover:bg-blue-600'}`}>
-                        {idx + 1}
-                      </div>
-                    </td>
-                    <td className="px-4 md:px-10 py-3 md:py-6">
-                      <p className="text-sm md:text-xl font-black font-oswald uppercase italic text-slate-900 leading-none tracking-tight">{item.name}</p>
-                      <p className="text-[7px] font-bold text-slate-700 md:hidden uppercase mt-1">
-                        {item.club}{(item as any).region ? ` • ${(item as any).region}` : ''}
-                      </p>
-                    </td>
-                    <td className="px-10 py-6 hidden md:table-cell">
-                      <p className="text-[10px] font-black text-slate-800 uppercase tracking-widest">{item.club}</p>
-                      {(item as any).region && (
-                        <p className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mt-0.5">{(item as any).region}</p>
+                {filteredData.map((item, idx) => {
+                  const isGroupedAll = viewMode === 'ARCHERS' && activeCategory === 'ALL';
+                  const isNewCategory = isGroupedAll && (idx === 0 || filteredData[idx - 1].category !== item.category);
+                  let displayIdx = idx + 1;
+                  if (isGroupedAll) {
+                    let countBefore = 0;
+                    for (let i = idx - 1; i >= 0; i--) {
+                      if (filteredData[i].category === item.category) countBefore++;
+                      else break;
+                    }
+                    displayIdx = countBefore + 1;
+                  }
+                  return (
+                    <React.Fragment key={item.id}>
+                      {isNewCategory && idx > 0 && (
+                        <tr aria-hidden="true" className="bg-slate-100">
+                          <td colSpan={7} className="h-3 p-0 border-y border-slate-200/80" />
+                        </tr>
                       )}
-                    </td>
-                    {viewMode === 'ARCHERS' && (
-                      <td className="px-10 py-6 hidden sm:table-cell">
-                        <span className="px-4 py-2 bg-slate-100 rounded-xl text-[9px] font-black text-slate-800 uppercase tracking-widest">
-                          {CATEGORY_LABELS[item.category as CategoryType]}
-                        </span>
-                      </td>
-                    )}
+                      {isNewCategory && (
+                        <tr className="bg-slate-900 text-white">
+                          <td colSpan={7} className="px-4 md:px-10 py-3">
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-2.5">
+                                <span className="w-1.5 h-4 bg-arcus-red rounded-full shrink-0" />
+                                <span className="text-xs md:text-sm font-black font-oswald uppercase italic tracking-wider">
+                                  {getCategoryDisplayName(item.category, event.settings?.categoryConfigs)}
+                                </span>
+                              </div>
+                              <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-white text-[9px] md:text-[10px] font-black uppercase tracking-wider">
+                                {categoryCounts.get(item.category || '') || 0} Atlet
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                      <tr className="group hover:bg-slate-50 transition-all">
+                        <td className="px-4 md:px-10 py-3 md:py-6">
+                          <div className={`w-8 h-8 md:w-10 md:h-10 bg-slate-100 rounded-lg md:rounded-xl flex items-center justify-center font-black font-oswald italic text-xs md:text-base text-slate-700 group-hover:text-white transition-all ${viewMode === 'ARCHERS' ? 'group-hover:bg-arcus-red' : 'group-hover:bg-blue-600'}`}>
+                            {displayIdx}
+                          </div>
+                        </td>
+                        <td className="px-4 md:px-10 py-3 md:py-6">
+                          <p className="text-sm md:text-xl font-black font-oswald uppercase italic text-slate-900 leading-none tracking-tight">{item.name}</p>
+                          <p className="text-[7px] font-bold text-slate-700 md:hidden uppercase mt-1">
+                            {item.club}{(item as any).region ? ` • ${(item as any).region}` : ''}
+                          </p>
+                        </td>
+                        <td className="px-10 py-6 hidden md:table-cell">
+                          <p className="text-[10px] font-black text-slate-800 uppercase tracking-widest">{item.club}</p>
+                          {(item as any).region && (
+                            <p className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mt-0.5">{(item as any).region}</p>
+                          )}
+                        </td>
+                        {viewMode === 'ARCHERS' && (
+                          <td className="px-10 py-6 hidden sm:table-cell">
+                            <span className="px-4 py-2 bg-slate-100 rounded-xl text-[9px] font-black text-slate-800 uppercase tracking-widest">
+                              {getCategoryDisplayName(item.category, event.settings?.categoryConfigs)}
+                            </span>
+                          </td>
+                        )}
                     {viewMode === 'ARCHERS' && (
                       <td className="px-4 md:px-10 py-3 md:py-6 text-center">
                         <div className="flex flex-col items-center justify-center">
@@ -335,8 +396,10 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
                         )}
                       </div>
                     </td>
-                  </tr>
-                ))}
+                      </tr>
+                    </React.Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>

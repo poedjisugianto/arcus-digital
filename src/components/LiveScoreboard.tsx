@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Trophy, Clock, X, Swords, Medal, LayoutList, Target, ChevronRight, ChevronDown, ListFilter, Info, Activity, Monitor, Search, Check, Maximize2, Pause, Play, ChevronLeft, Youtube, Heart, AlertTriangle, Award, Sparkles, Table as TableIcon, ArrowUp } from 'lucide-react';
+import { Trophy, Clock, X, Swords, Medal, LayoutList, Target, ChevronRight, ChevronDown, ListFilter, Info, Activity, Monitor, Search, Check, Maximize2, Pause, Play, ChevronLeft, Youtube, Heart, AlertTriangle, Award, Sparkles, ArrowUp } from 'lucide-react';
 import { ArcheryEvent, CategoryType, Match, TargetType, Sponsorship } from '../types';
 import { CATEGORY_LABELS, getCategoryDisplayName } from '../constants';
 import ArcusLogo from './ArcusLogo';
@@ -72,27 +72,35 @@ const FooterSponsorshipSlider = ({ tournamentName, sponsorships, isTVMode }: { t
   const current = sponsors[index] || sponsors[0];
 
   return (
-    <div className={`px-4 sm:px-6 py-2.5 sm:py-3.5 rounded-2xl border flex items-center gap-3 sm:gap-5 min-w-0 transition-all duration-700 ${
+    <div className={`border flex items-center min-w-0 transition-all duration-700 ${
       isTVMode 
-        ? 'bg-slate-900/90 border-white/20 text-white shadow-2xl backdrop-blur-md' 
-        : 'bg-white border-slate-200/90 text-slate-900 shadow-md ring-1 ring-slate-100'
+        ? 'rounded-2xl px-4 sm:px-5 py-2.5 sm:py-3 gap-3 sm:gap-4 bg-slate-900/90 border-white/20 text-white shadow-2xl backdrop-blur-md' 
+        : 'rounded-xl sm:rounded-2xl px-3 sm:px-4 py-2 sm:py-2.5 gap-3 sm:gap-3.5 bg-white border-slate-200/90 text-slate-900 shadow-sm ring-1 ring-slate-100'
     }`}>
       <AnimatePresence mode="wait">
         <motion.div
           key={index}
-          initial={{ opacity: 0, scale: 0.95 }}
+          initial={{ opacity: 0, scale: 0.96 }}
           animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.95 }}
+          exit={{ opacity: 0, scale: 0.96 }}
           transition={{ duration: 0.35 }}
-          className="flex items-center gap-3 sm:gap-5 min-w-0 flex-1"
+          className={`flex items-center min-w-0 flex-1 ${isTVMode ? 'gap-3 sm:gap-4' : 'gap-3 sm:gap-3.5'}`}
         >
-          {/* Prominent Logo Showcase Box */}
-          <div className="h-12 sm:h-16 min-w-[3.5rem] sm:min-w-[4.5rem] px-3 py-1.5 bg-white rounded-xl border border-slate-200/90 shadow-sm flex items-center justify-center shrink-0 overflow-hidden">
+          {/* Balanced Logo Showcase Box */}
+          <div className={`bg-white border border-slate-200/90 shadow-2xs flex items-center justify-center shrink-0 overflow-hidden ${
+            isTVMode
+              ? 'h-12 sm:h-15 min-w-[3.25rem] sm:min-w-[4.25rem] px-2.5 py-1 rounded-xl'
+              : 'h-10 sm:h-12 min-w-[2.75rem] sm:min-w-[3.5rem] px-2 sm:px-2.5 py-1 rounded-xl'
+          }`}>
             {current.logoUrl ? (
               <img 
                 src={resolveGoogleDriveUrl(current.logoUrl)} 
                 alt={current.name} 
-                className="max-h-9 sm:max-h-13 w-auto max-w-[120px] sm:max-w-[180px] object-contain drop-shadow-xs" 
+                className={`w-auto object-contain drop-shadow-2xs ${
+                  isTVMode
+                    ? 'max-h-10 sm:max-h-12 max-w-[120px] sm:max-w-[160px]'
+                    : 'max-h-8 sm:max-h-10 max-w-[96px] sm:max-w-[140px]'
+                }`}
                 referrerPolicy="no-referrer" 
                 onError={(e) => {
                   (e.currentTarget as HTMLElement).style.display = 'none';
@@ -102,55 +110,38 @@ const FooterSponsorshipSlider = ({ tournamentName, sponsorships, isTVMode }: { t
               />
             ) : null}
             <div 
-              className={`logo-fallback ${current.logoUrl ? 'hidden' : 'flex'} items-center justify-center w-full h-full bg-slate-900 text-amber-400 font-black font-oswald text-base sm:text-lg rounded-lg uppercase tracking-wider px-2`}
+              className={`logo-fallback ${current.logoUrl ? 'hidden' : 'flex'} items-center justify-center w-full h-full bg-slate-900 text-amber-400 font-black font-oswald rounded-lg uppercase tracking-wider px-2 ${
+                isTVMode ? 'text-sm sm:text-base' : 'text-xs sm:text-sm'
+              }`}
             >
-              {current.icon || (current.name ? current.name.substring(0, 2) : <Award className="w-5 h-5 text-amber-400" />)}
+              {current.icon || (current.name ? current.name.substring(0, 2) : <Award className="w-4 h-4 text-amber-400" />)}
             </div>
           </div>
 
           {/* Sponsor Title & Name */}
           <div className="min-w-0 overflow-hidden">
-            <div className="flex items-center gap-2 mb-1">
-              <span className={`text-[8px] sm:text-[9.5px] font-black uppercase tracking-[0.25em] px-2.5 py-0.5 rounded-full font-mono shadow-2xs ${
+            <div className="flex items-center gap-1.5 mb-0.5">
+              <span className={`font-black uppercase tracking-[0.2em] rounded-full font-mono shadow-2xs ${
                 isTVMode 
-                  ? 'bg-amber-400/20 text-amber-300 border border-amber-400/30' 
-                  : 'bg-slate-900 text-amber-300'
+                  ? 'text-[8px] sm:text-[9.5px] px-2.5 py-0.5 bg-amber-400/20 text-amber-300 border border-amber-400/30' 
+                  : 'text-[7.5px] sm:text-[9px] px-2.5 py-0.5 bg-slate-900 text-amber-300'
               }`}>
                 {current.title}
               </span>
               {sponsors.length > 1 && (
-                <span className={`text-[8px] font-bold ${isTVMode ? 'text-white/60' : 'text-slate-600'}`}>
+                <span className={`text-[8px] sm:text-[9px] font-bold ${isTVMode ? 'text-white/60' : 'text-slate-500'}`}>
                   • {index + 1}/{sponsors.length}
                 </span>
               )}
             </div>
-            <p className={`text-xs sm:text-xl font-black font-oswald uppercase italic tracking-wider truncate leading-tight ${
-              isTVMode ? 'text-white' : 'text-slate-950'
+            <p className={`font-black font-oswald uppercase italic tracking-wider truncate leading-tight ${
+              isTVMode ? 'text-sm sm:text-xl text-white' : 'text-xs sm:text-base text-slate-950'
             }`}>
               {current.name}
             </p>
           </div>
         </motion.div>
       </AnimatePresence>
-
-      {/* Multiple sponsor indicator dots */}
-      {sponsors.length > 1 && (
-        <div className="flex flex-col gap-1 pl-1 shrink-0">
-          {sponsors.map((_, i) => (
-            <button
-              key={i}
-              type="button"
-              onClick={() => setIndex(i)}
-              className={`h-1.5 rounded-full transition-all ${
-                i === index 
-                  ? (isTVMode ? 'bg-amber-400 w-3.5' : 'bg-slate-900 w-3.5') 
-                  : (isTVMode ? 'bg-white/20 w-1.5' : 'bg-slate-200 w-1.5')
-              }`}
-              title={`Sponsor ${i + 1}`}
-            />
-          ))}
-        </div>
-      )}
     </div>
   );
 };
@@ -229,13 +220,14 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
   const [isTVMode, setIsTVMode] = useState(startInTVMode);
   const [isPaused, setIsPaused] = useState(false);
   const [elimDisplayMode, setElimDisplayMode] = useState<'CARDS' | 'BRACKET'>('BRACKET');
-  const [viewMode, setViewMode] = useState<'COMPACT' | 'CARDS' | 'TABLE'>('COMPACT');
+  const [showSearch, setShowSearch] = useState(false);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [showQualifiedOnly, setShowQualifiedOnly] = useState(false);
   const [pageRange, setPageRange] = useState<number | 'ALL'>('ALL');
   const [showScrollTop, setShowScrollTop] = useState(false);
   const pageSize = 25;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const el = scrollContainerRef.current;
@@ -551,35 +543,27 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
   return (
     <div className={`fixed inset-0 z-[100] flex flex-col font-sans transition-colors duration-1000 ${isTVMode ? 'bg-[#0F172A]' : 'bg-[#F8F9FB] text-slate-900'}`}>
       {/* Header */}
-      <div className={`${isTVMode ? 'bg-slate-900/50 backdrop-blur-md border-b border-white/5 py-4 shadow-2xl' : 'bg-white border-b py-2 sm:py-3 shadow-sm'} px-3 sm:px-6 lg:px-10 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 shrink-0 transition-all duration-700`}>
-        <div className="flex items-center gap-2 sm:gap-5 min-w-0">
-           {!isTVMode && (
-             <button onClick={onBack} className="p-1.5 sm:p-2 hover:bg-slate-50 rounded-xl transition-all shrink-0">
-               <X className="w-5 h-5 text-slate-700" />
-             </button>
-           )}
-           <div className="flex items-center gap-2 sm:gap-4 min-w-0">
-             <div className={`${isTVMode ? 'bg-white p-2 rounded-xl' : ''} shrink-0`}>
-               <ArcusLogo className="w-7 h-7 sm:w-10 sm:h-10 transition-transform duration-700" />
-             </div>
-             <div className="min-w-0">
-               <h1 className={`text-sm sm:text-2xl font-black font-oswald uppercase italic tracking-tighter leading-none whitespace-nowrap ${isTVMode ? 'text-white' : 'text-slate-900'}`}>
-                 {isTVMode ? 'ARCUS DIGITAL DISPLAY' : 'LIVE BOARD'}
-               </h1>
-               {isTVMode && (
-                 <p className="text-[9px] font-black text-emerald-500 uppercase tracking-[0.3em] mt-1 flex items-center gap-2">
-                   <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
-                   REALTIME UPDATING • {getCategoryDisplayName(filterCategory, settings.categoryConfigs)}
-                 </p>
-               )}
-             </div>
-           </div>
-        </div>
-        
-        <div className={`${isTVMode ? 'flex' : 'hidden xl:flex'} items-center gap-6`}>
-          <SponsorMatras />
-          
-          {isTVMode && (
+      {isTVMode ? (
+        <div className="bg-slate-900/50 backdrop-blur-md border-b border-white/5 py-4 shadow-2xl px-3 sm:px-6 lg:px-10 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 shrink-0 transition-all duration-700">
+          <div className="flex items-center gap-2 sm:gap-5 min-w-0">
+            <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+              <div className="bg-white p-2 rounded-xl shrink-0">
+                <ArcusLogo className="w-7 h-7 sm:w-10 sm:h-10 transition-transform duration-700" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-sm sm:text-2xl font-black font-oswald uppercase italic tracking-tighter leading-none whitespace-nowrap text-white">
+                  ARCUS DIGITAL DISPLAY
+                </h1>
+                <p className="text-[9px] font-black text-emerald-500 uppercase tracking-[0.3em] mt-1 flex items-center gap-2">
+                  <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
+                  REALTIME UPDATING • {getCategoryDisplayName(filterCategory, settings.categoryConfigs)}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-6">
+            <SponsorMatras />
             <div className="flex items-center gap-3">
               <button 
                 onClick={() => setIsTVMode(false)}
@@ -588,7 +572,6 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                 <Monitor className="w-4 h-4" />
                 <span>Close TV Mode</span>
               </button>
-              
               <button 
                 onClick={() => setIsPaused(!isPaused)}
                 className={`p-3 rounded-2xl transition-all active:scale-95 ${isPaused ? 'bg-arcus-red text-white shadow-lg shadow-red-500/20' : 'bg-white/10 text-white hover:bg-white/20'}`}
@@ -596,603 +579,701 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                 {isPaused ? <Play className="w-5 h-5" /> : <Pause className="w-5 h-5" />}
               </button>
             </div>
-          )}
+          </div>
         </div>
-
-        {!isTVMode && (
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
-            {onViewMedalStandings && (
-              <button
-                type="button"
-                onClick={onViewMedalStandings}
-                className="p-2 sm:px-4 sm:py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-xl text-[9px] font-black uppercase tracking-widest flex items-center gap-1.5 shadow-sm transition-all active:scale-95 shrink-0"
-                title="Buka Klasemen Medali Daerah / Klub"
-              >
-                <Medal className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
-                <span className="hidden md:inline whitespace-nowrap">Klasemen Medali</span>
-              </button>
-            )}
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
-               <button onClick={() => setActiveTab('KUALIFIKASI')} className={`px-2.5 sm:px-6 py-1.5 sm:py-2 rounded-lg text-[9px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest whitespace-nowrap transition-all ${activeTab === 'KUALIFIKASI' ? 'bg-white shadow-md text-slate-900' : 'text-slate-700'}`}>Kualifikasi</button>
-               <button onClick={() => setActiveTab('ELIMINASI')} className={`px-2.5 sm:px-6 py-1.5 sm:py-2 rounded-lg text-[9px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest whitespace-nowrap transition-all ${activeTab === 'ELIMINASI' ? 'bg-white shadow-md text-slate-900' : 'text-slate-700'}`}>Aduan</button>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {!isTVMode && (
-        <>
-          {/* Sleek Category Bar */}
-          <div className="bg-[#FBFBFD] border-b flex items-center gap-2 px-3 sm:px-6 py-1.5 shrink-0">
-            <div className="flex gap-1.5 overflow-x-auto no-scrollbar flex-1 py-0.5">
-              {eventCategories.map(cat => (
-                <button 
-                  key={cat} 
-                  onClick={() => {
-                    setFilterCategory(cat);
-                    setActiveSession('QUAL');
-                  }} 
-                  className={`px-3 py-1 rounded-lg text-[10px] sm:text-xs font-black uppercase whitespace-nowrap border transition-all shrink-0 ${
-                    filterCategory === cat 
-                      ? 'bg-arcus-red border-arcus-red text-white shadow-2xs' 
-                      : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
-                  }`}
-                >
-                  {getCategoryDisplayName(cat, settings.categoryConfigs)}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Session & Quick Qualification Filter Bar */}
-          {activeTab === 'KUALIFIKASI' && (
-            <div className="bg-white border-b px-3 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
-              <div className="flex items-center gap-2 flex-wrap">
-                {availableSessions.length > 1 && (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[9px] font-black uppercase text-slate-400 tracking-wider">Babak:</span>
-                    <div className="flex gap-1">
-                      {availableSessions.map(sess => (
-                        <button 
-                          key={sess} 
-                          onClick={() => setActiveSession(sess)} 
-                          className={`px-2.5 py-1 rounded text-[9px] font-black uppercase tracking-wider border transition-all ${
-                            activeSession === sess 
-                              ? 'bg-slate-900 border-slate-900 text-white' 
-                              : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                          }`}
-                        >
-                          {sess === 'QUAL' ? 'KUALIFIKASI' : (sess || '').replace('ELIM_', 'TOP ')}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Compact Search Bar & View Mode Switcher */}
-          <div className="bg-[#FBFBFD] border-b px-3 sm:px-6 py-1.5 shrink-0 flex flex-wrap items-center justify-between gap-2">
-            <div className="relative flex-1 min-w-[180px] max-w-sm">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
-              <input 
-                type="text" 
-                placeholder="Cari nama, klub, bantalan..." 
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-8 pr-7 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold outline-none focus:border-arcus-red transition-all"
-              />
-              {searchTerm && (
-                <button 
-                  onClick={() => setSearchTerm('')} 
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-
-            {activeTab === 'KUALIFIKASI' && (
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider hidden xs:inline">
-                  {displayedLeaderBoard.length} Pemanah
-                </span>
-                <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('COMPACT')}
-                    className={`flex items-center gap-1 px-2.5 py-1 rounded text-[9px] font-black uppercase tracking-wider transition-all ${
-                      viewMode === 'COMPACT' ? 'bg-white shadow-2xs text-slate-900 font-black' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                    title="Format Baris Kompak (Muat belasan peserta per layar, scroll sangat ringan)"
-                  >
-                    <span>Baris</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('CARDS')}
-                    className={`flex items-center gap-1 px-2.5 py-1 rounded text-[9px] font-black uppercase tracking-wider transition-all ${
-                      viewMode === 'CARDS' ? 'bg-white shadow-2xs text-slate-900 font-black' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                    title="Format Kartu Atlet"
-                  >
-                    <LayoutList className="w-3 h-3 text-arcus-red" />
-                    <span>Kartu</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('TABLE')}
-                    className={`flex items-center gap-1 px-2.5 py-1 rounded text-[9px] font-black uppercase tracking-wider transition-all ${
-                      viewMode === 'TABLE' ? 'bg-white shadow-2xs text-slate-900 font-black' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                    title="Format Tabel Lengkap"
-                  >
-                    <TableIcon className="w-3 h-3 text-blue-600" />
-                    <span>Tabel</span>
-                  </button>
+      ) : (
+        <div className="bg-white border-b border-slate-200/80 shadow-xs shrink-0">
+          <div className="max-w-6xl mx-auto px-3 sm:px-6 pt-3 pb-3 space-y-3">
+            {/* Row 1: Event Identity + Actions */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-arcus-red text-white flex items-center justify-center shadow-sm shadow-arcus-red/20 shrink-0">
+                  <Trophy className="w-4 h-4 sm:w-5 sm:h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h1 className="text-xs sm:text-base font-black font-oswald uppercase italic tracking-tight text-slate-900 truncate leading-tight">
+                    {settings.tournamentName || 'LIVE SCOREBOARD'}
+                  </h1>
+                  <p className="text-[9px] sm:text-[10px] font-black text-amber-600 uppercase tracking-[0.2em] flex items-center gap-1.5 mt-0.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    REAL-TIME MONITOR
+                  </p>
                 </div>
               </div>
-            )}
-          </div>
 
-          {/* Sub-Bar: Navigasi Rentang Peringkat (Paging) & Filter Lolos untuk Kategori Besar */}
-          {activeTab === 'KUALIFIKASI' && (
-            <div className="bg-slate-100/90 border-b px-3 sm:px-6 py-1.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar text-xs">
-              <div className="flex items-center gap-1.5 shrink-0">
-                {/* Tombol Cepat: Zona Lolos Eliminasi */}
-                {eliminationSize > 0 && (
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {onViewMedalStandings && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowQualifiedOnly(prev => !prev);
-                      setPageRange('ALL');
-                    }}
-                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider border transition-all ${
-                      showQualifiedOnly
-                        ? 'bg-emerald-600 text-white border-emerald-700 shadow-2xs'
-                        : 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-50'
-                    }`}
-                    title={`Saring hanya pemanah di zona aman lolos eliminasi (${eliminationSize} Besar)`}
+                    onClick={onViewMedalStandings}
+                    className="px-2.5 sm:px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-xl text-[9px] sm:text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-xs transition-all active:scale-95"
+                    title="Buka Klasemen Medali Daerah / Klub"
                   >
-                    <Trophy className="w-3 h-3 text-amber-300" />
-                    <span>Zona Lolos ({eliminationSize} Besar)</span>
+                    <Medal className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden xs:inline">Medali</span>
                   </button>
                 )}
-
-                {/* Range Pagination / Quick Jump (Jika pemanah > 25) */}
-                {filteredLeaderBoard.length > 25 && !showQualifiedOnly && (
-                  <div className="flex items-center gap-1">
-                    <span className="text-[9px] font-black text-slate-400 uppercase tracking-wider ml-1">
-                      Rentang:
-                    </span>
-                    {Array.from({ length: Math.ceil(filteredLeaderBoard.length / pageSize) }).map((_, pIdx) => {
-                      const startRank = pIdx * pageSize + 1;
-                      const endRank = Math.min((pIdx + 1) * pageSize, filteredLeaderBoard.length);
-                      const isSelected = pageRange === pIdx;
-                      return (
-                        <button
-                          key={pIdx}
-                          type="button"
-                          onClick={() => setPageRange(pIdx)}
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold font-oswald transition-all ${
-                            isSelected
-                              ? 'bg-slate-900 text-white shadow-2xs font-black'
-                              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-                          }`}
-                        >
-                          {startRank}-{endRank}
-                        </button>
-                      );
-                    })}
-                    <button
-                      type="button"
-                      onClick={() => setPageRange('ALL')}
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold font-oswald transition-all ${
-                        pageRange === 'ALL'
-                          ? 'bg-slate-900 text-white shadow-2xs font-black'
-                          : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      Semua
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <div className="text-[10px] font-bold text-slate-500 font-oswald uppercase tracking-wider shrink-0">
-                {displayedLeaderBoard.length} Pemanah {showQualifiedOnly ? `(Top ${eliminationSize})` : ''}
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="px-3 sm:px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl text-[9px] sm:text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all active:scale-95"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Tutup</span>
+                </button>
               </div>
             </div>
-          )}
-        </>
+
+            {/* Row 2: 50/50 Prominent Mode Buttons */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setActiveTab('KUALIFIKASI')}
+                className={`py-2.5 sm:py-3 px-4 rounded-xl border-2 text-[11px] sm:text-xs font-black uppercase tracking-[0.15em] flex items-center justify-center gap-2 transition-all active:scale-[0.98] ${
+                  activeTab === 'KUALIFIKASI'
+                    ? 'bg-arcus-red border-arcus-red text-white shadow-md shadow-arcus-red/20'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Trophy className={`w-4 h-4 ${activeTab === 'KUALIFIKASI' ? 'text-amber-200' : 'text-arcus-red'}`} />
+                <span>RANKING</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('ELIMINASI')}
+                className={`py-2.5 sm:py-3 px-4 rounded-xl border-2 text-[11px] sm:text-xs font-black uppercase tracking-[0.15em] flex items-center justify-center gap-2 transition-all active:scale-[0.98] ${
+                  activeTab === 'ELIMINASI'
+                    ? 'bg-arcus-red border-arcus-red text-white shadow-md shadow-arcus-red/20'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Swords className={`w-4 h-4 ${activeTab === 'ELIMINASI' ? 'text-amber-200' : 'text-amber-500'}`} />
+                <span>ADUAN</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Main Content Area */}
       <div 
         ref={scrollContainerRef}
-        className={`flex-1 overflow-auto custom-scrollbar ${isTVMode ? 'bg-[#0F172A] p-0' : 'bg-slate-50/50'}`}
+        className={`flex-1 overflow-auto custom-scrollbar ${isTVMode ? 'bg-[#0F172A] p-0' : 'bg-[#F8F9FB] p-2.5 sm:p-5'}`}
       >
-        <div className={`${isTVMode ? 'w-full' : 'w-full max-w-[1600px] mx-auto'}`}>
+        <div className={`${isTVMode ? 'w-full' : 'w-full max-w-6xl mx-auto'}`}>
            <div className={isTVMode && hasVideoSponsors ? "grid grid-cols-1 lg:grid-cols-2 h-full" : ""}>
               {/* Score Side */}
               <div className={isTVMode && hasVideoSponsors ? "h-full border-r border-white/5 overflow-auto custom-scrollbar" : ""}>
-                 {activeTab === 'KUALIFIKASI' ? (
-              <div className={`${isTVMode ? 'bg-transparent' : ''} transition-all duration-700`}>
-                 {/* 1. HIGH-DENSITY COMPACT ROW VIEW (Default for Mobile & Dense Leaderboards) */}
-                 {!isTVMode && viewMode === 'COMPACT' && (
-                   <div className="bg-white border-y sm:border sm:rounded-xl overflow-hidden shadow-2xs">
-                     {/* Sticky Column Header */}
-                     <div className="sticky top-0 z-20 bg-slate-100/95 backdrop-blur-xs border-b border-slate-200 px-2.5 sm:px-3 py-1.5 flex items-center text-[9px] font-black uppercase tracking-wider text-slate-500 select-none shadow-2xs">
-                       <div className="w-7 sm:w-8 text-center shrink-0">Rank</div>
-                       <div className="w-8 sm:w-10 text-center shrink-0">TGT</div>
-                       <div className="flex-1 min-w-0 px-1 sm:px-2">Nama & Klub</div>
-                       <div className="hidden xs:block w-14 text-right shrink-0">{labelSix}/{labelFive}</div>
-                       <div className="w-12 sm:w-16 text-right shrink-0">Total</div>
-                       <div className="w-4 sm:w-5 shrink-0" />
-                     </div>
+                {!isTVMode ? (
+                  <div className="bg-white rounded-2xl sm:rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden">
+                    {/* Scoreboard Card Header & Filters */}
+                    <div className="p-3.5 sm:p-5 border-b border-slate-100 space-y-3 bg-white">
+                      {/* Title Row + LIVE + QUAL/ELIM + Search Toggle */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <Trophy className="w-4 h-4 sm:w-5 sm:h-5 text-amber-500 shrink-0" />
+                            <h2 className="text-base sm:text-xl font-black font-oswald uppercase italic tracking-tight text-slate-900 leading-none">
+                              {activeTab === 'KUALIFIKASI' ? 'LIVE SCORE' : 'BAGAN ADUAN'}
+                            </h2>
+                          </div>
+                          <p className="text-[10px] sm:text-xs font-black uppercase tracking-wider text-amber-600 mt-1 truncate">
+                            {getCategoryDisplayName(filterCategory, settings.categoryConfigs)}
+                          </p>
+                        </div>
 
-                     {/* Compact Rows */}
-                     <div className="divide-y divide-slate-100">
-                       {paginatedLeaderBoard.map((row, idx) => {
-                         const actualRankIdx = (pageRange === 'ALL' || searchTerm.trim() !== '' ? 0 : (pageRange as number) * pageSize) + idx;
-                         const isLastQualified = eliminationSize > 0 && (actualRankIdx + 1) === eliminationSize;
-                         const isQualified = eliminationSize > 0 && (actualRankIdx + 1) <= eliminationSize;
-                         const isExpanded = expandedRowId === row.id;
+                        <div className="flex flex-col items-end gap-1.5 shrink-0">
+                          <div className="flex items-center gap-1.5">
+                            {activeTab === 'KUALIFIKASI' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = !showSearch;
+                                  setShowSearch(next);
+                                  if (next) {
+                                    setTimeout(() => searchInputRef.current?.focus(), 60);
+                                  }
+                                }}
+                                className={`px-2.5 py-1 rounded-lg border text-[9px] font-black uppercase tracking-wider flex items-center gap-1 transition-all ${
+                                  showSearch || searchTerm
+                                    ? 'bg-slate-900 border-slate-900 text-white'
+                                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                }`}
+                                title="Cari Pemanah"
+                              >
+                                <Search className="w-3 h-3" />
+                                <span>Cari</span>
+                              </button>
+                            )}
+                            <span className="px-2.5 py-1 rounded-lg bg-red-50 border border-red-200 text-arcus-red text-[9px] font-black uppercase tracking-widest flex items-center gap-1.5">
+                              <span className="w-1.5 h-1.5 rounded-full bg-arcus-red animate-pulse" />
+                              LIVE
+                            </span>
+                          </div>
 
-                         return (
-                           <React.Fragment key={row.id}>
-                             <div 
-                               onClick={() => setExpandedRowId(isExpanded ? null : row.id)}
-                               className={`cursor-pointer transition-colors ${
-                                 isQualified ? 'hover:bg-emerald-50/50 bg-emerald-50/15' : 'hover:bg-slate-50'
-                               } ${actualRankIdx % 2 === 1 && !isQualified ? 'bg-slate-50/30' : ''}`}
-                             >
-                               <div className="flex items-center px-2.5 sm:px-3 py-1 sm:py-1.5 gap-1.5 leading-none">
-                                 {/* Rank Badge */}
-                                 <div className="w-7 sm:w-8 flex items-center justify-center shrink-0">
-                                   <div className={`w-5 h-5 sm:w-6 sm:h-6 rounded flex items-center justify-center font-black font-oswald text-[10px] sm:text-xs shadow-2xs ${
-                                     actualRankIdx === 0 
-                                       ? 'bg-gradient-to-br from-amber-300 to-yellow-500 text-amber-950 font-black' 
-                                       : actualRankIdx === 1 
-                                         ? 'bg-gradient-to-br from-slate-200 to-zinc-400 text-slate-900 font-black' 
-                                         : actualRankIdx === 2 
-                                           ? 'bg-gradient-to-br from-amber-600 to-amber-700 text-white font-black' 
-                                           : isQualified 
-                                             ? 'bg-emerald-500 text-white' 
-                                             : 'bg-slate-100 text-slate-700 font-bold'
-                                   }`}>
-                                     {row.displayRank || (actualRankIdx + 1)}{row.tieLabel || ''}
-                                   </div>
-                                 </div>
+                          {/* Session / Stage Pill Toggle (QUAL / ELIM) */}
+                          {activeTab === 'KUALIFIKASI' && availableSessions.length > 1 && (
+                            <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200">
+                              {availableSessions.map(sess => (
+                                <button
+                                  key={sess}
+                                  type="button"
+                                  onClick={() => setActiveSession(sess)}
+                                  className={`px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider transition-all ${
+                                    activeSession === sess
+                                      ? 'bg-slate-900 text-white shadow-2xs'
+                                      : 'text-slate-600 hover:text-slate-900'
+                                  }`}
+                                >
+                                  {sess === 'QUAL' ? 'QUAL' : (sess || '').replace('ELIM_', 'TOP ')}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
 
-                                 {/* Target */}
-                                 <div className="w-8 sm:w-10 text-center shrink-0">
-                                   <span className="font-oswald font-black text-[11px] sm:text-xs text-blue-600">
-                                     {row.targetNo > 0 ? `${row.targetNo}${row.position || ''}` : '-'}
-                                   </span>
-                                 </div>
+                      {/* Collapsible Search Input */}
+                      {activeTab === 'KUALIFIKASI' && (showSearch || searchTerm.trim() !== '') && (
+                        <div className="relative animate-in fade-in slide-in-from-top-1 duration-200">
+                          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+                          <input
+                            ref={searchInputRef}
+                            type="text"
+                            placeholder="Cari nama pemanah, klub, daerah, atau bantalan..."
+                            value={searchTerm}
+                            onChange={(e) => setSearchTerm(e.target.value)}
+                            className="w-full pl-9 pr-9 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-arcus-red transition-all"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (searchTerm) {
+                                setSearchTerm('');
+                              } else {
+                                setShowSearch(false);
+                              }
+                            }}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
+                            title={searchTerm ? 'Hapus pencarian' : 'Tutup pencarian'}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
 
-                                 {/* Archer Name & Club - Single ultra-compact clean line */}
-                                 <div className="flex-1 min-w-0 px-1 sm:px-2 flex items-center gap-1.5 truncate">
-                                   <span className="text-[12px] sm:text-[13px] font-black font-oswald uppercase italic tracking-tight text-slate-900 truncate">
-                                     {row.name}
-                                   </span>
-                                   {(row.club || row.region) && (
-                                     <span className="text-[9.5px] sm:text-[10.5px] font-semibold text-slate-400 uppercase truncate">
-                                       · {row.club || '-'}{row.region ? ` (${row.region})` : ''}
-                                     </span>
-                                   )}
-                                   {isQualified && (
-                                     <span className="px-1 py-0.2 bg-emerald-100 text-emerald-800 rounded text-[7px] font-black uppercase tracking-wider shrink-0 leading-none">
-                                       QUAL
-                                     </span>
-                                   )}
-                                 </div>
+                      {/* Horizontal Category Pills */}
+                      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                        {eventCategories.map(cat => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => {
+                              setFilterCategory(cat);
+                              setActiveSession('QUAL');
+                            }}
+                            className={`px-3.5 py-2 rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-wider whitespace-nowrap border-2 transition-all shrink-0 ${
+                              filterCategory === cat
+                                ? 'bg-arcus-red border-arcus-red text-white shadow-sm shadow-arcus-red/20'
+                                : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-white'
+                            }`}
+                          >
+                            {getCategoryDisplayName(cat, settings.categoryConfigs)}
+                          </button>
+                        ))}
+                      </div>
 
-                                 {/* Xs/6s & 5s */}
-                                 <div className="hidden xs:block w-14 text-right font-oswald text-[10px] font-bold text-slate-400 shrink-0">
-                                   <span>{row.sixes}</span> / <span>{row.fives}</span>
-                                 </div>
+                      {/* Rank Focus & Pagination Filter Pills */}
+                      {activeTab === 'KUALIFIKASI' && (
+                        <div className="flex items-center justify-between gap-2 pt-0.5">
+                          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-1 py-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowQualifiedOnly(false);
+                                setPageRange('ALL');
+                              }}
+                              className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all shrink-0 ${
+                                !showQualifiedOnly && pageRange === 'ALL'
+                                  ? 'bg-amber-400 border-amber-500 text-slate-950 shadow-2xs'
+                                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              Semua Rank
+                            </button>
 
-                                 {/* Total Score */}
-                                 <div className="w-12 sm:w-16 text-right shrink-0">
-                                   <span className="text-sm sm:text-base font-black font-oswald text-slate-900 italic tracking-tight">
-                                     {row.total}
-                                   </span>
-                                 </div>
+                            {eliminationSize > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowQualifiedOnly(true);
+                                  setPageRange('ALL');
+                                }}
+                                className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all shrink-0 flex items-center gap-1 ${
+                                  showQualifiedOnly
+                                    ? 'bg-emerald-600 border-emerald-700 text-white shadow-2xs'
+                                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-emerald-300 hover:bg-emerald-50/50'
+                                }`}
+                              >
+                                <Trophy className={`w-3 h-3 ${showQualifiedOnly ? 'text-amber-300' : 'text-emerald-600'}`} />
+                                <span>Fokus {eliminationSize} Besar</span>
+                              </button>
+                            )}
 
-                                 {/* Chevron Expand Indicator */}
-                                 <div className="w-4 sm:w-5 text-center text-slate-400 shrink-0">
-                                   {isExpanded ? (
-                                     <ChevronDown className="w-3.5 h-3.5 text-slate-600 mx-auto" />
-                                   ) : (
-                                     <ChevronRight className="w-3.5 h-3.5 text-slate-300 mx-auto" />
-                                   )}
-                                 </div>
-                               </div>
+                            {filteredLeaderBoard.length > 25 && !showQualifiedOnly && Array.from({ length: Math.ceil(filteredLeaderBoard.length / pageSize) }).map((_, pIdx) => {
+                              const startRank = pIdx * pageSize + 1;
+                              const endRank = Math.min((pIdx + 1) * pageSize, filteredLeaderBoard.length);
+                              const isSelected = pageRange === pIdx;
+                              return (
+                                <button
+                                  key={pIdx}
+                                  type="button"
+                                  onClick={() => {
+                                    setShowQualifiedOnly(false);
+                                    setPageRange(pIdx);
+                                  }}
+                                  className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all shrink-0 ${
+                                    isSelected
+                                      ? 'bg-slate-900 border-slate-900 text-white shadow-2xs'
+                                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  Rank {startRank}–{endRank}
+                                </button>
+                              );
+                            })}
+                          </div>
 
-                               {/* Expandable Rambahan Detail Drawer */}
-                               {isExpanded && (
-                                 <div className="px-3 sm:px-4 py-2 bg-slate-50 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-                                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-                                     <span className="text-[8.5px] font-black uppercase tracking-wider text-slate-400 shrink-0">Rambahan:</span>
-                                     {row.endScores && row.endScores.length > 0 ? (
-                                       row.endScores.map((score, sIdx) => (
-                                         <div 
-                                           key={sIdx} 
-                                           className={`px-1.5 py-0.5 rounded text-[10px] font-bold font-oswald flex items-center gap-1 ${
-                                             score !== null ? 'bg-slate-900 text-white' : 'bg-slate-200 text-slate-500'
-                                           }`}
-                                         >
-                                           <span className="opacity-50 text-[7px]">R{sIdx+1}:</span>
-                                           <span>{score !== null ? score : '-'}</span>
-                                         </div>
-                                       ))
-                                     ) : (
-                                       <span className="text-[10px] text-slate-400 italic">Belum ada skor rambahan</span>
-                                     )}
-                                   </div>
-                                   <div className="flex items-center gap-2 text-[10px] text-slate-600 font-oswald">
-                                     <span>{labelSix}: <strong>{row.sixes}</strong></span>
-                                     <span>{labelFive}: <strong>{row.fives}</strong></span>
-                                   </div>
-                                 </div>
-                               )}
-                             </div>
+                          <span className="hidden sm:inline-block text-[10px] font-black text-slate-500 uppercase tracking-wider shrink-0">
+                            {displayedLeaderBoard.length} Pemanah
+                          </span>
+                        </div>
+                      )}
+                    </div>
 
-                             {/* Cutoff Line */}
-                             {isLastQualified && !showQualifiedOnly && (
-                               <div className="bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-600 text-white py-1 px-4 text-center flex items-center justify-center gap-1.5 shadow-2xs">
-                                 <Trophy className="w-3 h-3 text-amber-300 shrink-0" />
-                                 <span className="text-[9px] font-black uppercase tracking-[0.2em] font-oswald italic">
-                                   {currentCutoffInfo.fullLabel}
-                                 </span>
-                               </div>
-                             )}
-                           </React.Fragment>
-                         );
-                       })}
-                     </div>
-                   </div>
-                 )}
+                    {/* Card Body: Ranking List OR Aduan */}
+                    {activeTab === 'KUALIFIKASI' ? (
+                      <div className="divide-y divide-slate-100">
+                        {paginatedLeaderBoard.map((row, idx) => {
+                          const actualRankIdx = (pageRange === 'ALL' || searchTerm.trim() !== '' ? 0 : (pageRange as number) * pageSize) + idx;
+                          const isLastQualified = eliminationSize > 0 && (actualRankIdx + 1) === eliminationSize;
+                          const isQualified = eliminationSize > 0 && (actualRankIdx + 1) <= eliminationSize;
+                          const isExpanded = expandedRowId === row.id;
+                          const catLabel = getCategoryDisplayName(filterCategory, settings.categoryConfigs);
 
-                 {/* 2. Cards View (When viewMode === 'CARDS') */}
-                 {!isTVMode && viewMode === 'CARDS' && (
-                   <div className="p-3 space-y-2">
-                     {displayedLeaderBoard.map((row, idx) => {
-                       const isLastQualified = eliminationSize > 0 && (idx + 1) === eliminationSize;
-                       const isQualified = eliminationSize > 0 && (idx + 1) <= eliminationSize;
-                       const isExpanded = expandedRowId === row.id;
-
-                       return (
-                         <React.Fragment key={row.id}>
-                           <div 
-                             onClick={() => setExpandedRowId(isExpanded ? null : row.id)}
-                             className={`bg-white rounded-xl p-2.5 sm:p-3 border transition-all shadow-2xs hover:shadow-xs cursor-pointer relative overflow-hidden ${
-                               isQualified 
-                                 ? 'border-emerald-300/80 bg-gradient-to-r from-white via-white to-emerald-50/20' 
-                                 : 'border-slate-200/90'
-                             }`}
-                           >
-                             <div className="flex items-center gap-2.5">
-                               {/* Rank */}
-                               <div className={`w-8 h-8 rounded-lg flex flex-col items-center justify-center font-black font-oswald shrink-0 shadow-2xs ${
-                                 idx === 0 
-                                   ? 'bg-gradient-to-br from-amber-300 to-yellow-500 text-amber-950 font-black' 
-                                   : idx === 1 
-                                     ? 'bg-gradient-to-br from-slate-200 to-zinc-400 text-slate-900 font-black' 
-                                     : idx === 2 
-                                       ? 'bg-gradient-to-br from-amber-600 to-amber-700 text-white font-black' 
-                                       : isQualified 
-                                         ? 'bg-emerald-500 text-white' 
-                                         : 'bg-slate-100 text-slate-700 font-bold'
-                               }`}>
-                                 <span className="text-xs font-black leading-none">{row.displayRank || (idx + 1)}{row.tieLabel || ''}</span>
-                               </div>
-
-                               {/* Name & Info */}
-                               <div className="flex-1 min-w-0">
-                                 <div className="flex items-center gap-1.5 truncate">
-                                   <span className="text-xs sm:text-sm font-black font-oswald uppercase italic tracking-tight text-slate-900 truncate">
-                                     {row.name}
-                                   </span>
-                                   {isQualified && (
-                                     <span className="px-1 py-0.2 bg-emerald-100 text-emerald-800 rounded text-[7.5px] font-black uppercase tracking-wider shrink-0 leading-none">
-                                       QUAL
-                                     </span>
-                                   )}
-                                 </div>
-                                 <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-slate-500 font-medium truncate">
-                                   {row.targetNo > 0 && (
-                                     <span className="px-1 py-0.2 bg-blue-50 text-blue-700 font-bold font-oswald rounded text-[9px] uppercase shrink-0">
-                                       🎯 {row.targetNo}{row.position || ''}
-                                     </span>
-                                   )}
-                                   <span className="truncate">{row.club || '-'}</span>
-                                 </div>
-                               </div>
-
-                               {/* Total Score */}
-                               <div className="text-right shrink-0">
-                                 <div className="text-lg sm:text-xl font-black font-oswald text-slate-900 italic tracking-tight leading-none">
-                                   {row.total}
-                                 </div>
-                                 <div className="text-[9px] font-bold text-slate-400 font-oswald mt-0.5">
-                                   {row.sixes} / {row.fives}
-                                 </div>
-                               </div>
-
-                               {/* Chevron */}
-                               <div className="text-slate-400 pl-1">
-                                 {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                               </div>
-                             </div>
-
-                             {/* Rambahan if opened */}
-                             {isExpanded && row.endScores && (
-                               <div className="mt-2 pt-2 border-t border-slate-100 flex items-center gap-1 overflow-x-auto no-scrollbar">
-                                 <span className="text-[8px] font-black uppercase text-slate-400 shrink-0">Rambahan:</span>
-                                 {row.endScores.map((score, sIdx) => (
-                                   <div key={sIdx} className="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9px] font-bold font-oswald flex items-center gap-0.5">
-                                     <span className="opacity-50 text-[7px]">R{sIdx+1}:</span>
-                                     <span>{score !== null ? score : '-'}</span>
-                                   </div>
-                                 ))}
-                               </div>
-                             )}
-                           </div>
-
-                           {isLastQualified && !showQualifiedOnly && (
-                             <div className="py-1">
-                               <div className="bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-600 text-white py-1.5 px-3 rounded-lg flex items-center justify-center gap-1.5 shadow-2xs text-center">
-                                 <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                                 <span className="text-[9px] font-black uppercase tracking-[0.2em] italic font-oswald">
-                                   {currentCutoffInfo.fullLabel}
-                                 </span>
-                               </div>
-                             </div>
-                           )}
-                         </React.Fragment>
-                       );
-                     })}
-                   </div>
-                 )}
-
-                 {/* 2. Desktop & Full Table View */}
-                 <div className={`${isTVMode ? 'block bg-transparent' : viewMode === 'CARDS' ? 'hidden' : viewMode === 'TABLE' ? 'block bg-white' : 'hidden sm:block bg-white'} overflow-x-auto custom-scrollbar transition-all duration-700`}>
-                   <table className={`w-full text-left border-collapse ${isTVMode ? '' : 'min-w-[700px]'}`}>
-                     <thead>
-                       <tr className={`${isTVMode ? 'bg-slate-800/30 text-white/80' : 'bg-slate-50 text-slate-700'} text-[10px] sm:text-[11px] font-black uppercase tracking-[0.15em] border-b border-slate-200/80`}>
-                         <th className={`py-3 sm:py-5 text-center ${isTVMode ? 'px-16 w-48' : 'px-3 sm:px-6 w-16 sm:w-24'}`}>Rank</th>
-                         <th className={`py-3 sm:py-5 text-center ${isTVMode ? 'px-6 w-48' : 'px-2 sm:px-6 w-16 sm:w-24'}`}>TGT</th>
-                         <th className={`px-4 sm:px-6 py-3 sm:py-5 ${isTVMode ? 'w-auto' : 'min-w-[220px]'}`}>Nama & Klub Pemanah</th>
-                         {!isTVMode && <th className="px-3 sm:px-6 py-3 sm:py-5">Scores Per Rambahan</th>}
-                         <th className="px-2 sm:px-4 py-3 sm:py-5 text-center w-12 sm:w-16">{labelSix}</th>
-                         <th className="px-2 sm:px-4 py-3 sm:py-5 text-center w-12 sm:w-16">{labelFive}</th>
-                         <th className={`py-3 sm:py-5 text-right ${isTVMode ? 'px-16' : 'px-4 sm:px-8'} w-24 sm:w-36`}>Total</th>
-                       </tr>
-                     </thead>
-                     <tbody className={`divide-y ${isTVMode ? 'divide-white/5' : 'divide-slate-100'}`}>
-                       {filteredLeaderBoard.map((row, idx) => {
-                         const isLastQualified = eliminationSize > 0 && (idx + 1) === eliminationSize;
-                         const isQualified = eliminationSize > 0 && (idx + 1) <= eliminationSize;
-                         
-                         return (
+                          return (
                             <React.Fragment key={row.id}>
-                              <tr className={`group transition-all duration-300 ${isTVMode ? 'hover:bg-white/5' : 'hover:bg-slate-50/80'} ${isQualified && !isTVMode ? 'bg-emerald-50/20' : ''}`}>
-                                {/* Rank */}
-                                <td className={`${isTVMode ? 'py-12 px-16' : 'py-3 sm:py-5 px-3 sm:px-6'}`}>
-                                   <div className={`mx-auto rounded-xl sm:rounded-2xl flex items-center justify-center font-black font-oswald shadow-sm sm:shadow-md transition-all ${isTVMode ? 'w-24 h-24 text-6xl shadow-sun-500/20' : 'w-8 h-8 sm:w-11 sm:h-11 text-xs sm:text-xl'} ${
-                                     idx === 0 
-                                       ? 'bg-gradient-to-br from-amber-300 to-yellow-500 text-amber-950 ring-2 ring-amber-300/50' 
-                                       : idx === 1 
-                                         ? 'bg-gradient-to-br from-slate-200 to-zinc-400 text-slate-900 ring-2 ring-slate-300/50' 
-                                         : idx === 2 
-                                           ? 'bg-gradient-to-br from-amber-600 to-amber-700 text-white ring-2 ring-orange-400/50' 
-                                           : isTVMode 
-                                             ? 'bg-white/10 text-white/90' 
-                                             : isQualified 
-                                               ? 'bg-emerald-500 text-white shadow-emerald-500/20' 
-                                               : 'bg-slate-100 text-slate-700'
-                                   }`}>
-                                     {row.displayRank || (idx + 1)}{row.tieLabel || ''}
-                                   </div>
-                                </td>
+                              <div
+                                onClick={() => setExpandedRowId(isExpanded ? null : row.id)}
+                                className={`cursor-pointer transition-colors px-3.5 sm:px-5 py-3 sm:py-3.5 ${
+                                  isQualified ? 'bg-emerald-50/20 hover:bg-emerald-50/40' : 'bg-white hover:bg-slate-50/80'
+                                }`}
+                              >
+                                <div className="flex items-start gap-3 sm:gap-4">
+                                  {/* Left Rank Box */}
+                                  <div className={`w-9 h-9 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center font-black font-oswald text-sm sm:text-base shrink-0 shadow-xs mt-0.5 ${
+                                    actualRankIdx === 0
+                                      ? 'bg-gradient-to-br from-amber-300 to-yellow-500 text-amber-950'
+                                      : actualRankIdx === 1
+                                        ? 'bg-gradient-to-br from-slate-200 to-zinc-400 text-slate-900'
+                                        : actualRankIdx === 2
+                                          ? 'bg-gradient-to-br from-amber-600 to-amber-700 text-white'
+                                          : isQualified
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'bg-slate-100 text-slate-600'
+                                  }`}>
+                                    {row.displayRank || (actualRankIdx + 1)}{row.tieLabel || ''}
+                                  </div>
 
-                                {/* Target */}
-                                <td className={`${isTVMode ? 'py-12 px-6' : 'py-3 sm:py-5 px-2 sm:px-6'}`}>
-                                   <div className="text-center">
-                                     <span className={`font-black font-oswald italic tracking-tighter ${isTVMode ? 'text-7xl text-arcus-sun' : 'text-sm sm:text-2xl text-blue-600'}`}>
-                                       {row.targetNo > 0 ? `${row.targetNo}${row.position}` : '-'}
-                                     </span>
-                                   </div>
-                                </td>
+                                  {/* Center Multi-line Info */}
+                                  <div className="flex-1 min-w-0 space-y-1.5">
+                                    {/* Line 1: Name + Target Pill + Qualified Icon */}
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="text-xs sm:text-sm font-black uppercase tracking-tight text-slate-900 truncate max-w-full">
+                                        {row.name}
+                                      </span>
+                                      {row.targetNo > 0 && (
+                                        <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[9px] sm:text-[10px] font-black font-oswald tracking-wider shrink-0">
+                                          {row.targetNo}{row.position || ''}
+                                        </span>
+                                      )}
+                                      {isQualified && (
+                                        <span className="px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[8px] font-black uppercase tracking-wider flex items-center gap-0.5 shrink-0">
+                                          <Check className="w-2.5 h-2.5 stroke-[3]" /> QUAL
+                                        </span>
+                                      )}
+                                    </div>
 
-                                {/* Archer Info (Enlarged Participant Name) */}
-                                <td className={`${isTVMode ? 'py-12 px-6' : 'py-3 sm:py-5 px-4 sm:px-6'}`}>
-                                   <div className="flex flex-col min-w-0">
-                                      <div className="flex items-center gap-2 sm:gap-4 flex-wrap">
-                                        <p className={`font-black font-oswald italic uppercase leading-tight tracking-tight transition-colors break-words ${isTVMode ? 'text-8xl text-white' : 'text-sm sm:text-base lg:text-lg text-slate-900 group-hover:text-arcus-red'}`}>
-                                          {row.name}
-                                        </p>
-                                        {isQualified && (
-                                          <span className={`bg-emerald-500 font-black text-white rounded-md uppercase tracking-wider leading-none shadow-sm ${isTVMode ? 'px-6 py-3 text-base' : 'px-2 py-0.5 text-[8px] sm:text-[10px]'}`}>QUAL</span>
-                                        )}
-                                      </div>
-                                      <p className={`font-bold uppercase tracking-wider truncate ${isTVMode ? 'text-2xl text-white/70 mt-3' : 'text-xs sm:text-sm text-slate-600 mt-0.5 sm:mt-1'}`}>
-                                        {row.club || '-'}
-                                      </p>
-                                   </div>
-                                </td>
+                                    {/* Line 2: Club / Region + Category Tag + Countback Pills */}
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="text-[10px] sm:text-[11px] font-bold text-slate-500 uppercase truncate max-w-[160px] sm:max-w-xs">
+                                        {row.club || '-'}{row.region ? ` • ${row.region}` : ''}
+                                      </span>
+                                      <span className="px-1.5 py-0.5 rounded border border-red-200 bg-red-50/60 text-arcus-red text-[8px] font-black uppercase tracking-wider shrink-0">
+                                        {catLabel}
+                                      </span>
+                                      <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200/80 text-amber-800 text-[9px] font-black font-oswald shrink-0" title={labelSix}>
+                                        {labelSix}:{row.sixes}
+                                      </span>
+                                      <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200/80 text-blue-700 text-[9px] font-black font-oswald shrink-0" title={labelFive}>
+                                        {labelFive}:{row.fives}
+                                      </span>
+                                    </div>
 
-                                {/* Scores Per Rambahan */}
-                                {!isTVMode && (
-                                  <td className="py-3 sm:py-5 px-2 sm:px-6">
-                                     <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
-                                        {(row.endScores || []).map((score, sIdx) => (
-                                          <div 
-                                            key={sIdx} 
-                                            className={`w-7 h-7 sm:w-9 sm:h-9 rounded-lg flex flex-col items-center justify-center border transition-all ${score !== null ? 'bg-slate-900 border-slate-900 text-white shadow-xs' : 'bg-slate-50 border-slate-200 text-slate-400'}`}
+                                    {/* Line 3: Inline End-by-End Mini Score Chips */}
+                                    {row.endScores && row.endScores.length > 0 && (
+                                      <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap pt-0.5">
+                                        {row.endScores.map((score, sIdx) => (
+                                          <div
+                                            key={sIdx}
+                                            className={`min-w-[1.65rem] sm:min-w-[2rem] px-1.5 py-0.5 sm:py-1 rounded-md text-center font-oswald font-black text-[10px] sm:text-xs leading-tight transition-all ${
+                                              score !== null
+                                                ? 'bg-slate-900 text-white shadow-2xs'
+                                                : 'bg-slate-100 text-slate-400 border border-slate-200/60'
+                                            }`}
+                                            title={`Rambahan ${sIdx + 1}: ${score !== null ? score : 'Belum diisi'}`}
                                           >
-                                            <span className="text-[6px] sm:text-[7px] font-bold opacity-60 uppercase">R{sIdx + 1}</span>
-                                            <span className="text-[10px] sm:text-xs font-black font-oswald">{score !== null ? score : '-'}</span>
+                                            {score !== null ? score : '-'}
                                           </div>
                                         ))}
-                                     </div>
-                                  </td>
-                                )}
-
-                                {/* Sixes / Xs */}
-                                <td className={`text-center ${isTVMode ? 'py-12 px-4' : 'py-3 sm:py-5 px-2 sm:px-4'}`}>
-                                   <span className={`font-black font-oswald ${isTVMode ? 'text-5xl text-white/60' : 'text-sm sm:text-xl text-slate-700'}`}>{row.sixes}</span>
-                                </td>
-
-                                {/* Fives */}
-                                <td className={`text-center ${isTVMode ? 'py-12 px-4' : 'py-3 sm:py-5 px-2 sm:px-4'}`}>
-                                   <span className={`font-black font-oswald ${isTVMode ? 'text-5xl text-white/60' : 'text-sm sm:text-xl text-slate-700'}`}>{row.fives}</span>
-                                </td>
-
-                                {/* Total */}
-                                <td className={`text-right ${isTVMode ? 'py-12 px-16' : 'py-3 sm:py-5 px-4 sm:px-8'}`}>
-                                   <span className={`font-black font-oswald tabular-nums tracking-tighter italic ${isTVMode ? 'text-[10rem] text-white animate-pulse' : 'text-2xl sm:text-4xl lg:text-5xl text-slate-900'}`}>{row.total}</span>
-                                </td>
-                             </tr>
-
-                             {/* Cutoff Row */}
-                             {isLastQualified && (
-                               <tr>
-                                 <td colSpan={isTVMode ? 6 : 7} className="px-0 py-0">
-                                   <div className={`${isTVMode ? 'bg-emerald-500/10' : 'bg-emerald-500'} py-3 sm:py-4 flex items-center justify-center gap-4 sm:gap-6`}>
-                                      <div className={`h-px flex-1 ml-6 sm:ml-16 ${isTVMode ? 'bg-emerald-500/20' : 'bg-white/30'}`} />
-                                      <div className="flex items-center gap-3">
-                                         <Trophy className={`w-4 h-4 sm:w-5 sm:h-5 ${isTVMode ? 'text-emerald-500' : 'text-white'}`} />
-                                         <span className={`text-[10px] sm:text-xs font-black uppercase tracking-[0.3em] italic ${isTVMode ? 'text-emerald-500' : 'text-white'}`}>{currentCutoffInfo.fullLabel}</span>
                                       </div>
-                                      <div className={`h-px flex-1 mr-6 sm:mr-16 ${isTVMode ? 'bg-emerald-500/20' : 'bg-white/30'}`} />
-                                   </div>
-                                 </td>
-                               </tr>
-                             )}
-                           </React.Fragment>
-                         );
-                       })}
-                     </tbody>
-                   </table>
-                 </div>
-                 
-                 {filteredLeaderBoard.length === 0 && (
-                    <div className="py-24 sm:py-40 text-center">
-                       <div className="w-16 h-16 sm:w-24 sm:h-24 bg-white/5 rounded-3xl sm:rounded-[3rem] flex items-center justify-center mx-auto mb-6 border border-slate-200">
-                         <Monitor className="w-8 h-8 sm:w-12 sm:h-12 text-slate-400" />
-                       </div>
-                       <p className={`text-lg sm:text-2xl font-black uppercase font-oswald italic tracking-[0.3em] ${isTVMode ? 'text-white/20' : 'text-slate-400'}`}>
-                         {searchTerm ? 'Pemanah Tidak Ditemukan' : 'Menunggu Data Skor'}
-                       </p>
+                                    )}
+
+                                    {/* Optional Expanded Per-Arrow Breakdown */}
+                                    {isExpanded && (
+                                      <div className="mt-2 pt-2 border-t border-slate-200/80 flex flex-wrap items-center gap-1.5 text-[10px]">
+                                        <span className="text-[8.5px] font-black uppercase tracking-wider text-slate-400 mr-1">Detail Rambahan:</span>
+                                        {row.endScores && row.endScores.length > 0 ? (
+                                          row.endScores.map((score, sIdx) => (
+                                            <span key={sIdx} className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-bold font-oswald">
+                                              R{sIdx + 1}: <strong className="text-slate-950">{score !== null ? score : '-'}</strong>
+                                            </span>
+                                          ))
+                                        ) : (
+                                          <span className="text-slate-400 italic">Belum ada data rambahan</span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {/* Right Total Score + PTS */}
+                                  <div className="text-right shrink-0 pl-1">
+                                    <div className="text-xl sm:text-2xl font-black font-oswald italic text-slate-900 leading-none tabular-nums">
+                                      {row.total}
+                                    </div>
+                                    <div className="text-[8px] sm:text-[9px] font-black text-slate-400 uppercase tracking-widest mt-1">
+                                      PTS
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Cutoff Line */}
+                              {isLastQualified && !showQualifiedOnly && (
+                                <div className="bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-600 text-white py-1.5 px-4 text-center flex items-center justify-center gap-2 shadow-2xs">
+                                  <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                                  <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-[0.2em] font-oswald italic">
+                                    {currentCutoffInfo.fullLabel}
+                                  </span>
+                                </div>
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
+
+                        {filteredLeaderBoard.length === 0 && (
+                          <div className="py-20 sm:py-32 text-center px-4">
+                            <div className="w-16 h-16 bg-slate-50 rounded-2xl flex items-center justify-center mx-auto mb-4 border border-slate-200">
+                              <Monitor className="w-8 h-8 text-slate-400" />
+                            </div>
+                            <p className="text-base sm:text-xl font-black uppercase font-oswald italic tracking-[0.25em] text-slate-400">
+                              {searchTerm ? 'Pemanah Tidak Ditemukan' : 'Menunggu Data Skor'}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="p-3.5 sm:p-6">
+                        {matches.length > 0 && (
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-100 gap-3 mb-4">
+                            <div className="flex flex-col">
+                              <h3 className="text-base sm:text-lg font-black font-oswald uppercase italic text-slate-900 tracking-tight">Format Bagan Aduan</h3>
+                              <p className="text-[10px] font-bold text-slate-600 uppercase tracking-widest leading-none mt-1">Geser horizontal untuk menjelajahi babak eliminasi</p>
+                            </div>
+                            <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0 self-start sm:self-center">
+                              <button 
+                                type="button"
+                                onClick={() => setElimDisplayMode('BRACKET')} 
+                                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${elimDisplayMode === 'BRACKET' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-700 hover:text-slate-900'}`}
+                              >
+                                <Swords className="w-3.5 h-3.5 text-arcus-red" />
+                                Bagan (Bracket)
+                              </button>
+                              <button 
+                                type="button"
+                                onClick={() => setElimDisplayMode('CARDS')} 
+                                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${elimDisplayMode === 'CARDS' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-700 hover:text-slate-900'}`}
+                              >
+                                <LayoutList className="w-3.5 h-3.5 text-blue-500" />
+                                Daftar Match
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        {matches.length === 0 ? (
+                          <div className="py-16 sm:py-28 rounded-2xl border-2 border-dashed border-slate-200 text-center flex flex-col items-center justify-center space-y-4">
+                            <Swords className="w-12 h-12 sm:w-16 sm:h-16 text-slate-200" />
+                            <p className="text-lg sm:text-xl font-black uppercase text-slate-500 tracking-[0.25em] font-oswald italic">Bagan aduan belum tersedia</p>
+                          </div>
+                        ) : elimDisplayMode === 'BRACKET' ? (
+                          <div className="flex gap-12 overflow-x-auto pb-8 pt-2 px-1 no-scrollbar scroll-smooth">
+                            {roundsData.map((round, rIndex) => (
+                              <div key={round.round} className="flex flex-col gap-8 min-w-[310px]">
+                                <div className="text-center">
+                                  <span className={`px-6 py-2 rounded-full text-[10px] font-black uppercase tracking-[0.2em] italic border shadow-md inline-block ${round.round === 1 ? 'bg-orange-600 border-orange-400 text-white' : 'bg-slate-950 border-purple-500 text-white'}`}>
+                                    {round.label}
+                                  </span>
+                                </div>
+                                <div className="flex flex-col h-full justify-around gap-8 min-h-[420px]">
+                                  {round.matches.map((match) => {
+                                    const archerA = resolveBracketArcher(match.archerAId, match.seedRankA, match);
+                                    const archerB = resolveBracketArcher(match.archerBId, match.seedRankB, match);
+                                    const isTied = match.archerAId && match.archerBId && match.scoreA === match.scoreB && (match.scoreA > 0 || match.scoreB > 0);
+                                    const hasShootOffRecord = match.isShootOff || match.shootOffA !== undefined || match.shootOffB !== undefined;
+
+                                    return (
+                                      <div key={match.id} className="relative group">
+                                        <div className={`bg-white rounded-[2rem] border-2 overflow-hidden shadow-sm hover:shadow-xl transition-all ${
+                                          isTied && !match.winnerId 
+                                            ? 'border-amber-500 ring-4 ring-amber-400/40 shadow-amber-500/20 animate-pulse' 
+                                            : match.winnerId 
+                                              ? 'border-purple-200 ring-4 ring-purple-50' 
+                                              : 'border-slate-100'
+                                        }`}>
+                                          <div className={`px-5 py-2.5 border-b flex justify-between items-center text-[9px] font-black uppercase tracking-widest ${
+                                            isTied && !match.winnerId
+                                              ? 'bg-amber-500 text-slate-950 font-black'
+                                              : hasShootOffRecord
+                                                ? 'bg-purple-900 text-white'
+                                                : 'bg-slate-50 text-slate-700 border-slate-100'
+                                          }`}>
+                                            <div className="flex items-center gap-1.5">
+                                              <span>Match #{match.matchNo}</span>
+                                              {hasShootOffRecord && (
+                                                <span className="px-1.5 py-0.5 bg-yellow-400 text-slate-950 rounded text-[7px] font-black uppercase">SHOOT-OFF</span>
+                                              )}
+                                            </div>
+                                            {isTied && !match.winnerId ? (
+                                              <span className="flex items-center gap-1 text-slate-950 font-black animate-bounce">
+                                                <AlertTriangle className="w-3 h-3 text-red-600 fill-current" /> SHOOT-OFF!
+                                              </span>
+                                            ) : match.winnerId ? (
+                                              <span className="text-emerald-400 flex items-center gap-1">
+                                                <Medal className="w-3 h-3" /> SELESAI
+                                              </span>
+                                            ) : (
+                                              <span>ROUND {match.round}</span>
+                                            )}
+                                          </div>
+                                          {hasShootOffRecord && (
+                                            <div className="bg-amber-50/80 px-4 py-2 border-b border-amber-200/80 flex items-center justify-between text-[8px] font-black uppercase">
+                                              <div className="text-slate-600">
+                                                <span className="opacity-60">Regulasi: </span>
+                                                <span className="font-bold text-slate-900">{match.scoreA} - {match.scoreB}</span>
+                                              </div>
+                                              <div className="text-amber-900 bg-amber-200/90 px-2 py-0.5 rounded font-black">
+                                                S.O: {match.shootOffA ?? '-'}{match.shootOffClosestA ? ' (X)' : ''} vs {match.shootOffB ?? '-'}{match.shootOffClosestB ? ' (X)' : ''}
+                                              </div>
+                                            </div>
+                                          )}
+                                          <div className={`p-5 flex items-center justify-between gap-3 border-b ${match.winnerId === match.archerAId ? 'bg-purple-50/30' : ''}`}>
+                                            <div className="flex items-center gap-3 flex-1 min-w-0">
+                                              <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-[10px] font-black ${match.winnerId === match.archerAId ? 'bg-purple-600 text-white shadow-md' : 'bg-slate-100 text-slate-700'}`}>
+                                                {match.winnerId === match.archerAId ? <Check className="w-4 h-4" /> : match.seedRankA ? `#${match.seedRankA}` : 'A'}
+                                              </div>
+                                              <div className="min-w-0">
+                                                <div className="flex items-center gap-1.5">
+                                                  <span className={`font-black uppercase font-oswald text-xs sm:text-sm italic block truncate leading-tight ${match.winnerId === match.archerAId ? 'text-purple-700' : archerA ? 'text-slate-900' : 'text-slate-400'}`}>
+                                                    {archerA?.name || (match.seedRankA ? `Slot Peringkat #${match.seedRankA}` : 'BYE')}
+                                                  </span>
+                                                  {archerA && match.seedRankA && (
+                                                    <span className="px-1.5 py-0.5 bg-purple-100 text-purple-800 rounded text-[7px] font-black shrink-0">#{match.seedRankA}</span>
+                                                  )}
+                                                  {match.shootOffA !== undefined && (
+                                                    <span className="px-1.5 py-0.5 bg-amber-100 border border-amber-300 text-amber-900 rounded text-[7px] font-black shrink-0">
+                                                      SO: {match.shootOffA}{match.shootOffClosestA ? '★' : ''}
+                                                    </span>
+                                                  )}
+                                                </div>
+                                                <span className="text-[9px] sm:text-[10px] font-semibold text-slate-600 uppercase tracking-wider mt-1 block truncate">
+                                                  {archerA ? `${archerA.club || '-'} ${archerA.targetNo ? `(Bantalan ${archerA.targetNo}${archerA.position || ''})` : ''}` : match.seedRankA ? `Menunggu peringkat #${match.seedRankA}` : '-'}
+                                                </span>
+                                              </div>
+                                            </div>
+                                            <div className={`w-12 h-12 rounded-xl flex items-center justify-center text-xl font-black font-oswald border shadow-inner ${
+                                              isTied && !match.winnerId ? 'bg-amber-50 border-amber-300 text-amber-800' : match.scoreA > match.scoreB ? 'bg-emerald-50 border-emerald-100 text-emerald-700' : 'bg-white border-slate-100 text-slate-900'
+                                            }`}>
+                                              {match.scoreA}
+                                            </div>
+                                          </div>
+                                          <div className={`p-5 flex items-center justify-between gap-3 ${match.winnerId === match.archerBId ? 'bg-purple-50/30' : ''}`}>
+                                            <div className="flex items-center gap-3 flex-1 min-w-0">
+                                              <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-[10px] font-black ${match.winnerId === match.archerBId ? 'bg-purple-600 text-white shadow-md' : 'bg-slate-100 text-slate-700'}`}>
+                                                {match.winnerId === match.archerBId ? <Check className="w-4 h-4" /> : match.seedRankB ? `#${match.seedRankB}` : 'B'}
+                                              </div>
+                                              <div className="min-w-0">
+                                                <div className="flex items-center gap-1.5">
+                                                  <span className={`font-black uppercase font-oswald text-xs sm:text-sm italic block truncate leading-tight ${match.winnerId === match.archerBId ? 'text-purple-700' : archerB ? 'text-slate-900' : 'text-slate-400'}`}>
+                                                    {archerB?.name || (match.seedRankB ? `Slot Peringkat #${match.seedRankB}` : 'BYE')}
+                                                  </span>
+                                                  {archerB && match.seedRankB && (
+                                                    <span className="px-1.5 py-0.5 bg-purple-100 text-purple-800 rounded text-[7px] font-black shrink-0">#{match.seedRankB}</span>
+                                                  )}
+                                                  {match.shootOffB !== undefined && (
+                                                    <span className="px-1.5 py-0.5 bg-amber-100 border border-amber-300 text-amber-900 rounded text-[7px] font-black shrink-0">
+                                                      SO: {match.shootOffB}{match.shootOffClosestB ? '★' : ''}
+                                                    </span>
+                                                  )}
+                                                </div>
+                                                <span className="text-[9px] sm:text-[10px] font-semibold text-slate-600 uppercase tracking-wider mt-1 block truncate">
+                                                  {archerB ? `${archerB.club || '-'} ${archerB.targetNo ? `(Bantalan ${archerB.targetNo}${archerB.position || ''})` : ''}` : match.seedRankB ? `Menunggu peringkat #${match.seedRankB}` : '-'}
+                                                </span>
+                                              </div>
+                                            </div>
+                                            <div className={`w-12 h-12 rounded-xl flex items-center justify-center text-xl font-black font-oswald border shadow-inner ${
+                                              isTied && !match.winnerId ? 'bg-amber-50 border-amber-300 text-amber-800' : match.scoreB > match.scoreA ? 'bg-emerald-50 border-emerald-100 text-emerald-700' : 'bg-white border-slate-100 text-slate-900'
+                                            }`}>
+                                              {match.scoreB}
+                                            </div>
+                                          </div>
+                                        </div>
+                                        {rIndex < roundsData.length - 1 && round.round !== 1 && (
+                                          <div className="absolute top-1/2 -right-12 w-12 h-[2px] bg-slate-200 pointer-events-none"></div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-8">
+                            {matches.map((match) => {
+                              const archerA = resolveBracketArcher(match.archerAId, match.seedRankA, match);
+                              const archerB = resolveBracketArcher(match.archerBId, match.seedRankB, match);
+                              const isTied = match.archerAId && match.archerBId && match.scoreA === match.scoreB && (match.scoreA > 0 || match.scoreB > 0);
+                              const hasShootOffRecord = match.isShootOff || match.shootOffA !== undefined || match.shootOffB !== undefined;
+                              return (
+                                <div key={match.id} className={`bg-white border-slate-100 border-2 rounded-2xl sm:rounded-[2rem] flex flex-col overflow-hidden transition-all ${
+                                  isTied && !match.winnerId ? 'ring-4 ring-amber-400 border-amber-500 shadow-xl shadow-amber-500/20 animate-pulse' : ''
+                                }`}>
+                                  <div className={`${isTied && !match.winnerId ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-slate-950 font-black' : 'bg-slate-900'} px-5 py-3 flex justify-between items-center`}>
+                                    <div className="flex items-center gap-2">
+                                      <span className={`rounded-full ${isTied && !match.winnerId ? 'bg-white w-2.5 h-2.5 animate-ping' : 'bg-arcus-red w-2 h-2'}`} />
+                                      <span className={`font-black uppercase tracking-[0.2em] text-xs ${isTied && !match.winnerId ? 'text-slate-950' : 'text-white'}`}>
+                                        Match #{match.matchNo}
+                                      </span>
+                                      {hasShootOffRecord && (
+                                        <span className="px-2 py-0.5 bg-yellow-400 text-slate-950 rounded text-[9px] font-black uppercase">SHOOT-OFF</span>
+                                      )}
+                                    </div>
+                                    <span className={`font-black uppercase tracking-[0.2em] font-oswald italic text-xs ${isTied && !match.winnerId ? 'text-slate-950' : 'text-arcus-sun'}`}>
+                                      TOP {match.round}
+                                    </span>
+                                  </div>
+                                  <div className="p-4 space-y-3">
+                                    <div className={`flex items-center justify-between p-3 rounded-xl border-l-4 ${match.winnerId === match.archerAId ? 'bg-emerald-500/15 border-emerald-500' : 'bg-slate-50 border-slate-200'}`}>
+                                      <div className="min-w-0">
+                                        <p className="font-black font-oswald uppercase italic text-sm text-slate-900 truncate">{archerA?.name || (match.seedRankA ? `Slot Peringkat #${match.seedRankA}` : 'BYE')}</p>
+                                        <p className="text-[10px] font-bold text-slate-500 uppercase truncate">{archerA?.club || '-'}</p>
+                                      </div>
+                                      <div className={`text-2xl font-black font-oswald italic ${match.winnerId === match.archerAId ? 'text-emerald-600' : 'text-slate-900'}`}>{match.scoreA}</div>
+                                    </div>
+                                    <div className={`flex items-center justify-between p-3 rounded-xl border-l-4 ${match.winnerId === match.archerBId ? 'bg-emerald-500/15 border-emerald-500' : 'bg-slate-50 border-slate-200'}`}>
+                                      <div className="min-w-0">
+                                        <p className="font-black font-oswald uppercase italic text-sm text-slate-900 truncate">{archerB?.name || (match.seedRankB ? `Slot Peringkat #${match.seedRankB}` : 'BYE')}</p>
+                                        <p className="text-[10px] font-bold text-slate-500 uppercase truncate">{archerB?.club || '-'}</p>
+                                      </div>
+                                      <div className={`text-2xl font-black font-oswald italic ${match.winnerId === match.archerBId ? 'text-emerald-600' : 'text-slate-900'}`}>{match.scoreB}</div>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : activeTab === 'KUALIFIKASI' ? (
+                  <div className="bg-transparent transition-all duration-700">
+                    <div className="block bg-transparent overflow-x-auto custom-scrollbar transition-all duration-700">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-slate-800/30 text-white/80 text-[11px] font-black uppercase tracking-[0.15em] border-b border-slate-200/80">
+                            <th className="py-5 text-center px-16 w-48">Rank</th>
+                            <th className="py-5 text-center px-6 w-48">TGT</th>
+                            <th className="px-6 py-5 w-auto">Nama &amp; Klub Pemanah</th>
+                            <th className="px-4 py-5 text-center w-16">{labelSix}</th>
+                            <th className="px-4 py-5 text-center w-16">{labelFive}</th>
+                            <th className="py-5 text-right px-16 w-36">Total</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/5">
+                          {filteredLeaderBoard.map((row, idx) => {
+                            const isLastQualified = eliminationSize > 0 && (idx + 1) === eliminationSize;
+                            const isQualified = eliminationSize > 0 && (idx + 1) <= eliminationSize;
+                            return (
+                              <React.Fragment key={row.id}>
+                                <tr className="group transition-all duration-300 hover:bg-white/5">
+                                  <td className="py-12 px-16">
+                                    <div className={`mx-auto rounded-2xl flex items-center justify-center font-black font-oswald shadow-md w-24 h-24 text-6xl ${
+                                      idx === 0 ? 'bg-gradient-to-br from-amber-300 to-yellow-500 text-amber-950' : idx === 1 ? 'bg-gradient-to-br from-slate-200 to-zinc-400 text-slate-900' : idx === 2 ? 'bg-gradient-to-br from-amber-600 to-amber-700 text-white' : 'bg-white/10 text-white/90'
+                                    }`}>
+                                      {row.displayRank || (idx + 1)}{row.tieLabel || ''}
+                                    </div>
+                                  </td>
+                                  <td className="py-12 px-6 text-center">
+                                    <span className="font-black font-oswald italic tracking-tighter text-7xl text-arcus-sun">
+                                      {row.targetNo > 0 ? `${row.targetNo}${row.position}` : '-'}
+                                    </span>
+                                  </td>
+                                  <td className="py-12 px-6">
+                                    <div className="flex flex-col min-w-0">
+                                      <div className="flex items-center gap-4 flex-wrap">
+                                        <p className="font-black font-oswald italic uppercase leading-tight tracking-tight text-8xl text-white">{row.name}</p>
+                                        {isQualified && <span className="bg-emerald-500 font-black text-white rounded-md uppercase tracking-wider px-6 py-3 text-base">QUAL</span>}
+                                      </div>
+                                      <p className="font-bold uppercase tracking-wider text-2xl text-white/70 mt-3">{row.club || '-'}</p>
+                                    </div>
+                                  </td>
+                                  <td className="text-center py-12 px-4"><span className="font-black font-oswald text-5xl text-white/60">{row.sixes}</span></td>
+                                  <td className="text-center py-12 px-4"><span className="font-black font-oswald text-5xl text-white/60">{row.fives}</span></td>
+                                  <td className="text-right py-12 px-16"><span className="font-black font-oswald tabular-nums tracking-tighter italic text-[10rem] text-white animate-pulse">{row.total}</span></td>
+                                </tr>
+                                {isLastQualified && (
+                                  <tr>
+                                    <td colSpan={6} className="px-0 py-0">
+                                      <div className="bg-emerald-500/10 py-4 flex items-center justify-center gap-6">
+                                        <div className="h-px flex-1 ml-16 bg-emerald-500/20" />
+                                        <div className="flex items-center gap-3">
+                                          <Trophy className="w-5 h-5 text-emerald-500" />
+                                          <span className="text-xs font-black uppercase tracking-[0.3em] italic text-emerald-500">{currentCutoffInfo.fullLabel}</span>
+                                        </div>
+                                        <div className="h-px flex-1 mr-16 bg-emerald-500/20" />
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                              </React.Fragment>
+                            );
+                          })}
+                        </tbody>
+                      </table>
                     </div>
-                 )}
-              </div>
-            ) : (
+                  </div>
+                ) : (
               <div className="space-y-6">
                 {!isTVMode && matches.length > 0 && (
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 border-b border-slate-100 gap-4 mb-4">
@@ -1546,7 +1627,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
   </div>
       
       {/* Footer Info */}
-      <div className={`shrink-0 flex items-center justify-between gap-4 transition-all duration-700 ${isTVMode ? 'bg-slate-950/80 backdrop-blur-xl border-t border-white/5 p-6 sm:p-8' : 'bg-white border-t p-3 sm:p-4 px-4 sm:px-10'}`}>
+      <div className={`shrink-0 flex items-center justify-between gap-3 transition-all duration-700 ${isTVMode ? 'bg-slate-950/80 backdrop-blur-xl border-t border-white/5 p-5 sm:p-7' : 'bg-white border-t border-slate-200/80 py-2 px-3 sm:py-2.5 sm:px-8'}`}>
           {!isTVMode ? (
             <div className="hidden md:flex items-center gap-3">
               <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 font-black text-[9.5px] uppercase tracking-wider">

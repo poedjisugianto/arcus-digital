@@ -40,6 +40,7 @@ import {
 import { getCategoryDisplayName } from "../constants";
 import { uploadImageAsset } from "../lib/photoService";
 import { exportToExcel, exportToCSV } from "../lib/excelHelper";
+import { getNextTargetSlot } from "../lib/targetAllocation";
 import ScoringSheet from "./ScoringSheet";
 import ParticipantScannerModal from "./ParticipantScannerModal";
 import AutoTargetAllocationModal from "./AutoTargetAllocationModal";
@@ -136,6 +137,30 @@ const ArcherList: React.FC<Props> = ({
     photoUrl: "",
   });
 
+  const computeNextSlotForCategory = (cat: string) => {
+    const slot = getNextTargetSlot(
+      cat,
+      {
+        id: eventId || "manual",
+        status: "ACTIVE",
+        settings: {
+          ...settings,
+          totalTargets: Math.max(1, Number(totalTargets) || Number(settings?.totalTargets) || 10),
+          archersPerTarget: Math.min(4, Math.max(1, Number(archersPerTarget) || Number(settings?.archersPerTarget) || 4)),
+        },
+        archers,
+        registrations: [],
+        officials: [],
+        scores: [],
+        scoreLogs: [],
+        matches: {},
+      },
+      archers,
+      { ignoreDisabled: true }
+    );
+    return slot || { targetNo: 1, position: "A" as const, wave: 1, sessionName: "Sesi 1" };
+  };
+
   const handleManualPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -221,6 +246,7 @@ const ArcherList: React.FC<Props> = ({
       targetNo: newArcher.targetNo,
       position: newArcher.position,
       wave: newArcher.wave,
+      sessionName: settings?.autoTargetConfig?.waveLabels?.[newArcher.wave] || `Sesi ${newArcher.wave}`,
       pin: Math.floor(1000 + Math.random() * 9000).toString(),
     };
 
@@ -243,9 +269,9 @@ const ArcherList: React.FC<Props> = ({
 
   const handleSmartRandomize = () => {
     const isAll = (activeCategory as any) === "ALL";
-    const categoryArchers = isAll ? [...archers] : archers.filter(
-      (a) => a.category === activeCategory,
-    );
+    const categoryArchers = isAll
+      ? archers.filter((a) => a.category !== CategoryType.OFFICIAL)
+      : archers.filter((a) => a.category === activeCategory);
     
     if (categoryArchers.length === 0) {
       alert("Tidak ada peserta yang bisa diacak.");
@@ -270,33 +296,81 @@ const ArcherList: React.FC<Props> = ({
       try {
         console.log(`Starting shuffle for: ${categoryLabel}. Archers to shuffle:`, categoryArchers.map(a => a.name));
         
-        // Use a high-quality shuffle
-        const shuffled = [...categoryArchers];
-        for (let i = shuffled.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+        const archersPerWave = effectiveTotalTargets * effectiveArchersPerTarget;
+        const shuffleArr = (arr: Archer[]) => {
+          const copy = [...arr];
+          for (let i = copy.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [copy[i], copy[j]] = [copy[j], copy[i]];
+          }
+          return copy;
+        };
+
+        let updatedCategoryArchers: Archer[] = [];
+
+        if (isAll) {
+          const isModel1 = settings?.autoTargetConfig?.model === 'MODEL_1_DEDICATED_SESSION';
+          const catOrder = Array.from(
+            new Set([
+              ...eventCategories,
+              ...categoryArchers.map(a => a.category)
+            ])
+          ).filter(c => c && c !== CategoryType.OFFICIAL);
+
+          let currentWave = 1;
+          let currentTarget = 1;
+
+          catOrder.forEach(cat => {
+            const inCat = shuffleArr(categoryArchers.filter(a => a.category === cat));
+            if (inCat.length === 0) return;
+
+            if (isModel1) {
+              inCat.forEach((a, index) => {
+                const wave = Math.floor(index / archersPerWave) + 1;
+                const indexInWave = index % archersPerWave;
+                const targetNo = Math.floor(indexInWave / effectiveArchersPerTarget) + 1;
+                const posIndex = indexInWave % effectiveArchersPerTarget;
+                const position = ["A", "B", "C", "D"][posIndex] as "A" | "B" | "C" | "D";
+                const sessionName = settings?.autoTargetConfig?.waveLabels?.[wave] || `Sesi ${wave}`;
+                updatedCategoryArchers.push({ ...a, targetNo, position, wave, sessionName });
+              });
+            } else {
+              const baseZeroTarget = currentTarget - 1;
+              inCat.forEach((a, index) => {
+                const targetStep = Math.floor(index / effectiveArchersPerTarget);
+                const posIndex = index % effectiveArchersPerTarget;
+                const totalTargetOffset = baseZeroTarget + targetStep;
+                const wave = currentWave + Math.floor(totalTargetOffset / effectiveTotalTargets);
+                const targetNo = 1 + (totalTargetOffset % effectiveTotalTargets);
+                const position = ["A", "B", "C", "D"][posIndex] as "A" | "B" | "C" | "D";
+                const sessionName = settings?.autoTargetConfig?.waveLabels?.[wave] || `Sesi ${wave}`;
+                updatedCategoryArchers.push({ ...a, targetNo, position, wave, sessionName });
+              });
+              const targetsUsed = Math.ceil(inCat.length / effectiveArchersPerTarget);
+              const nextZeroTarget = baseZeroTarget + targetsUsed;
+              currentWave = currentWave + Math.floor(nextZeroTarget / effectiveTotalTargets);
+              currentTarget = 1 + (nextZeroTarget % effectiveTotalTargets);
+            }
+          });
+        } else {
+          const shuffled = shuffleArr(categoryArchers);
+          updatedCategoryArchers = shuffled.map((a, index) => {
+            const wave = Math.floor(index / archersPerWave) + 1;
+            const indexInWave = index % archersPerWave;
+            const targetNo = Math.floor(indexInWave / effectiveArchersPerTarget) + 1;
+            const posIndex = indexInWave % effectiveArchersPerTarget;
+            const position = ["A", "B", "C", "D"][posIndex] as "A" | "B" | "C" | "D";
+
+            const sessionName = settings?.autoTargetConfig?.waveLabels?.[wave] || `Sesi ${wave}`;
+            return { ...a, targetNo, position, wave, sessionName };
+          });
         }
 
-        const archersPerWave = effectiveTotalTargets * effectiveArchersPerTarget;
-        
-        const updatedCategoryArchers = shuffled.map((a, index) => {
-          const wave = Math.floor(index / archersPerWave) + 1;
-          const indexInWave = index % archersPerWave;
-          const targetNo = Math.floor(indexInWave / effectiveArchersPerTarget) + 1;
-          const posIndex = indexInWave % effectiveArchersPerTarget;
-          const position = ["A", "B", "C", "D"][posIndex] as "A" | "B" | "C" | "D";
-
-          console.log(`Assigning ${a.name} to ${targetNo}${position}`);
-          return { ...a, targetNo, position, wave };
-        });
-
         if ((activeCategory as any) === "ALL") {
-          // If in "ALL" tab, we still need to preserve OFFICIALS if they were excluded from shuffle
           const officials = archers.filter(a => a.category === CategoryType.OFFICIAL);
           onBulkUpdate([...updatedCategoryArchers, ...officials]);
         } else {
           const otherArchers = archers.filter((a) => a.category !== activeCategory);
-          console.log(`Updating ${updatedCategoryArchers.length} archers. Keeping ${otherArchers.length} from other categories.`);
           onBulkUpdate([...otherArchers, ...updatedCategoryArchers]);
         }
         
@@ -499,6 +573,19 @@ const ArcherList: React.FC<Props> = ({
         return matchesSearch && matchesCategory && matchesWave && matchesClub && matchesRegion && matchesCheckIn;
       })
       .sort((a: Archer, b: Archer) => {
+        if ((activeCategory as any) === "ALL") {
+          const catA = a.category || "";
+          const catB = b.category || "";
+          if (catA !== catB) {
+            const idxA = eventCategories.indexOf(catA);
+            const idxB = eventCategories.indexOf(catB);
+            if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+            if (idxA !== -1) return -1;
+            if (idxB !== -1) return 1;
+            return catA.localeCompare(catB);
+          }
+        }
+
         const wA = a.wave || 1;
         const wB = b.wave || 1;
         if (wA !== wB) return wA - wB;
@@ -509,7 +596,16 @@ const ArcherList: React.FC<Props> = ({
 
         return (a.position || "").localeCompare(b.position || "");
       });
-  }, [archers, activeCategory, searchTerm, filterWave, filterClub, filterRegion, filterCheckIn]);
+  }, [archers, activeCategory, eventCategories, searchTerm, filterWave, filterClub, filterRegion, filterCheckIn]);
+
+  const categoryFilteredCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    filtered.forEach(a => {
+      const cat = a.category || "";
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    });
+    return counts;
+  }, [filtered]);
 
   return (
     <div className="space-y-6">
@@ -570,9 +666,19 @@ const ArcherList: React.FC<Props> = ({
           <div className="flex flex-wrap items-center justify-start xl:justify-end gap-2">
             <button
               onClick={() => {
+                const defaultCat =
+                  (activeCategory as any) !== "ALL" && eventCategories.includes(activeCategory as string)
+                    ? (activeCategory as string)
+                    : eventCategories.includes(newArcher.category)
+                    ? newArcher.category
+                    : (eventCategories[0] || CategoryType.ADULT_PUTRA);
+                const nextSlot = computeNextSlotForCategory(defaultCat);
                 setNewArcher(prev => ({
                   ...prev,
-                  category: eventCategories.includes(prev.category) ? prev.category : (eventCategories[0] || CategoryType.ADULT_PUTRA)
+                  category: defaultCat,
+                  targetNo: nextSlot.targetNo,
+                  position: nextSlot.position,
+                  wave: nextSlot.wave,
                 }));
                 setShowAddForm(true);
               }}
@@ -943,12 +1049,17 @@ const ArcherList: React.FC<Props> = ({
                     </span>
                     <select
                       value={newArcher.category}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const nextCat = e.target.value as CategoryType;
+                        const nextSlot = computeNextSlotForCategory(nextCat);
                         setNewArcher({
                           ...newArcher,
-                          category: e.target.value as CategoryType,
-                        })
-                      }
+                          category: nextCat,
+                          targetNo: nextSlot.targetNo,
+                          position: nextSlot.position,
+                          wave: nextSlot.wave,
+                        });
+                      }}
                       className="mt-1 block w-full rounded-2xl border-slate-200 px-4 py-2.5 border font-bold outline-none focus:ring-4 ring-red-500/10 transition-all text-slate-900"
                     >
                       {eventCategories.map((cat) => (
@@ -1236,32 +1347,53 @@ const ArcherList: React.FC<Props> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map((a: Archer, aIdx: number) => (
-                    <tr key={`${a.id || 'arch'}-${aIdx}`}>
-                      <td className="border border-black py-2 px-1 text-center text-[10px]">
-                        {aIdx + 1}
-                      </td>
-                      <td className="border border-black py-1 px-1 text-center font-bold text-base">
-                        {a.targetNo}
-                        {a.position}
-                      </td>
-                      <td className="border border-black py-1 px-2 text-[11px] font-bold uppercase">
-                        <div>{a.name}</div>
-                      </td>
-                      <td className="border border-black py-1 px-2 text-center text-[10px] font-mono font-bold">
-                        {a.ktaNumber || "-"}
-                      </td>
-                      <td className="border border-black py-1 px-2 text-[10px] uppercase">
-                        {a.club}{a.region ? ` • ${a.region}` : ''}
-                      </td>
-                      <td className="border border-black py-1 px-1 text-center text-[10px] font-bold">
-                        {a.wave}
-                      </td>
-                      <td className="border border-black py-1 px-2 text-center text-[9px] text-slate-600 italic min-h-[30px]">
-                        ....................
-                      </td>
-                    </tr>
-                  ))}
+                  {filtered.map((a: Archer, aIdx: number) => {
+                    const showCatDivider = (activeCategory as any) === "ALL" && (aIdx === 0 || filtered[aIdx - 1].category !== a.category);
+                    let rowNumInCat = aIdx + 1;
+                    if ((activeCategory as any) === "ALL") {
+                      let countBefore = 0;
+                      for (let i = aIdx - 1; i >= 0; i--) {
+                        if (filtered[i].category === a.category) countBefore++;
+                        else break;
+                      }
+                      rowNumInCat = countBefore + 1;
+                    }
+                    return (
+                      <React.Fragment key={`${a.id || 'arch'}-${aIdx}`}>
+                        {showCatDivider && (
+                          <tr className="bg-slate-200">
+                            <td colSpan={7} className="border border-black py-1.5 px-2 text-[11px] font-black uppercase">
+                              KATEGORI: {getCategoryDisplayName(a.category, settings?.categoryConfigs)} ({categoryFilteredCounts.get(a.category || "") || 0} Peserta)
+                            </td>
+                          </tr>
+                        )}
+                        <tr>
+                          <td className="border border-black py-2 px-1 text-center text-[10px]">
+                            {rowNumInCat}
+                          </td>
+                          <td className="border border-black py-1 px-1 text-center font-bold text-base">
+                            {a.targetNo}
+                            {a.position}
+                          </td>
+                          <td className="border border-black py-1 px-2 text-[11px] font-bold uppercase">
+                            <div>{a.name}</div>
+                          </td>
+                          <td className="border border-black py-1 px-2 text-center text-[10px] font-mono font-bold">
+                            {a.ktaNumber || "-"}
+                          </td>
+                          <td className="border border-black py-1 px-2 text-[10px] uppercase">
+                            {a.club}{a.region ? ` • ${a.region}` : ''}
+                          </td>
+                          <td className="border border-black py-1 px-1 text-center text-[10px] font-bold">
+                            {a.wave}
+                          </td>
+                          <td className="border border-black py-1 px-2 text-center text-[9px] text-slate-600 italic min-h-[30px]">
+                            ....................
+                          </td>
+                        </tr>
+                      </React.Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
 
@@ -1530,9 +1662,44 @@ const ArcherList: React.FC<Props> = ({
               </tr>
             </thead>
             <tbody>
-              {filtered.map((a: Archer, idx: number) => (
-                <tr key={`${a.id || 'arch'}-${idx}`} className={`border-b transition-colors ${a.checkedIn ? 'bg-emerald-50/20 hover:bg-emerald-50/40' : 'hover:bg-slate-50'}`}>
-                  <td className="p-4 font-black text-slate-600">{idx + 1}</td>
+              {filtered.map((a: Archer, idx: number) => {
+                const isAllView = (activeCategory as any) === "ALL";
+                const isNewCategory = isAllView && (idx === 0 || filtered[idx - 1].category !== a.category);
+                let displayRowNumber = idx + 1;
+                if (isAllView) {
+                  let countBefore = 0;
+                  for (let i = idx - 1; i >= 0; i--) {
+                    if (filtered[i].category === a.category) countBefore++;
+                    else break;
+                  }
+                  displayRowNumber = countBefore + 1;
+                }
+                return (
+                  <React.Fragment key={`${a.id || 'arch'}-${idx}`}>
+                    {isNewCategory && idx > 0 && (
+                      <tr aria-hidden="true" className="bg-slate-100/90">
+                        <td colSpan={10} className="h-3 p-0 border-y border-slate-200/80" />
+                      </tr>
+                    )}
+                    {isNewCategory && (
+                      <tr className="bg-slate-900 text-white border-y border-slate-800">
+                        <td colSpan={10} className="px-4 py-2.5">
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5">
+                              <span className="w-1.5 h-4 bg-arcus-red rounded-full shrink-0" />
+                              <span className="text-xs font-black uppercase tracking-wider font-oswald italic">
+                                {getCategoryDisplayName(a.category, settings?.categoryConfigs)}
+                              </span>
+                            </div>
+                            <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-white text-[10px] font-black uppercase tracking-wider">
+                              {categoryFilteredCounts.get(a.category || "") || 0} Pemanah
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    <tr className={`border-b transition-colors ${a.checkedIn ? 'bg-emerald-50/20 hover:bg-emerald-50/40' : 'hover:bg-slate-50'}`}>
+                      <td className="p-4 font-black text-slate-600">{displayRowNumber}</td>
                   <td className="p-4">
                     <div className="flex items-center gap-2">
                       <span className="font-black text-arcus-red text-lg">
@@ -1685,7 +1852,9 @@ const ArcherList: React.FC<Props> = ({
                     </div>
                   </td>
                 </tr>
-              ))}
+                  </React.Fragment>
+                );
+              })}
             </tbody>
           </table>
 
@@ -1838,6 +2007,7 @@ const ArcherList: React.FC<Props> = ({
           totalTargets={totalTargets}
           settings={settings}
           globalSettings={globalSettings}
+          existingArchers={archers}
         />
       )}
     </div>

@@ -16,13 +16,14 @@ import {
   ShieldAlert
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { Archer, CategoryType, GlobalSettings, RegistrationStatus, TournamentSettings } from '../types';
+import { Archer, ArcheryEvent, CategoryType, GlobalSettings, RegistrationStatus, TournamentSettings } from '../types';
 import { CATEGORY_LABELS } from '../constants';
 import { 
   downloadArcherImportTemplate, 
   parseArchersFromExcel, 
   ParsedArcherRow 
 } from '../lib/excelHelper';
+import { getNextTargetSlot } from '../lib/targetAllocation';
 
 interface ArcherImportModalProps {
   isOpen: boolean;
@@ -32,6 +33,7 @@ interface ArcherImportModalProps {
   totalTargets: number;
   settings: TournamentSettings;
   globalSettings: GlobalSettings;
+  existingArchers?: Archer[];
 }
 
 export const ArcherImportModal: React.FC<ArcherImportModalProps> = ({
@@ -41,7 +43,8 @@ export const ArcherImportModal: React.FC<ArcherImportModalProps> = ({
   currentArchersCount,
   totalTargets,
   settings,
-  globalSettings
+  globalSettings,
+  existingArchers = []
 }) => {
   const [file, setFile] = useState<File | null>(null);
   const [isParsing, setIsParsing] = useState(false);
@@ -219,6 +222,19 @@ export const ArcherImportModal: React.FC<ArcherImportModalProps> = ({
           .join('') || 'ARC';
 
       const startOrder = currentArchersCount + 1;
+      const safeTotalTargets = Math.max(1, Number(totalTargets) || Number(settings?.totalTargets) || 10);
+      const runningExisting: Archer[] = [...existingArchers];
+      const tempEvent: ArcheryEvent = {
+        id: 'import',
+        status: 'ACTIVE',
+        settings: { ...settings, totalTargets: safeTotalTargets },
+        archers: runningExisting,
+        registrations: [],
+        officials: [],
+        scores: [],
+        scoreLogs: [],
+        matches: {}
+      };
 
       const createdArchers: Archer[] = rowsToImport.map((row, index) => {
         const orderNum = startOrder + index;
@@ -235,7 +251,32 @@ export const ArcherImportModal: React.FC<ArcherImportModalProps> = ({
 
         const platformFee = isKids ? globalSettings.feeKids : globalSettings.feeAdult;
 
-        return {
+        let finalTargetNo = 1;
+        let finalPosition: 'A' | 'B' | 'C' | 'D' = row.position || 'A';
+        let finalWave = 1;
+        let finalSessionName = settings?.autoTargetConfig?.waveLabels?.[1] || 'Sesi 1';
+
+        if (row.targetNo && row.targetNo > 0) {
+          const baseWave = Math.max(1, row.wave || 1);
+          if (row.targetNo > safeTotalTargets) {
+            finalWave = baseWave + Math.floor((row.targetNo - 1) / safeTotalTargets);
+            finalTargetNo = ((row.targetNo - 1) % safeTotalTargets) + 1;
+          } else {
+            finalWave = baseWave;
+            finalTargetNo = row.targetNo;
+          }
+          finalSessionName = settings?.autoTargetConfig?.waveLabels?.[finalWave] || `Sesi ${finalWave}`;
+        } else {
+          const slot = getNextTargetSlot(row.category, tempEvent, runningExisting, { ignoreDisabled: true });
+          if (slot) {
+            finalTargetNo = slot.targetNo;
+            finalPosition = slot.position;
+            finalWave = slot.wave;
+            finalSessionName = slot.sessionName;
+          }
+        }
+
+        const archerObj = {
           id: 'm-arc-' + Math.random().toString(36).substring(2, 11),
           registrationNo,
           name: row.name,
@@ -248,14 +289,18 @@ export const ArcherImportModal: React.FC<ArcherImportModalProps> = ({
           platformFee: platformFee || 0,
           totalPaid: 0,
           createdAt: Date.now(),
-          targetNo: row.targetNo ? Math.min(totalTargets, row.targetNo) : 1,
-          position: row.position || 'A',
-          wave: row.wave || 1,
+          targetNo: finalTargetNo,
+          position: finalPosition,
+          wave: finalWave,
+          sessionName: finalSessionName,
           phone: row.phone || '-',
           email: row.email || '-',
           pin: Math.floor(1000 + Math.random() * 9000).toString(),
           registeredVia: 'EXCEL_IMPORT'
-        };
+        } as Archer;
+
+        runningExisting.push(archerObj);
+        return archerObj;
       });
 
       await onImport(createdArchers);

@@ -736,9 +736,9 @@ const AdminPanel: React.FC<Props> = ({
                 onRefreshData={onRefreshData}
                 onPushToCloud={onPushToCloud}
                 isPushing={isPushing}
-                archersPerTarget={settings.archersPerTarget || 3}
-                totalTargets={settings.totalTargets || 20}
-                settings={settings}
+                archersPerTarget={localSettings.archersPerTarget || 3}
+                totalTargets={localSettings.totalTargets || 20}
+                settings={localSettings}
                 eventId={eventId}
                 globalSettings={globalSettings}
               />
@@ -1623,7 +1623,22 @@ const AdminPanel: React.FC<Props> = ({
 
                 <label className="block group">
                   <span className="text-[10px] font-black text-slate-900 uppercase tracking-widest px-1 italic">Archer per Target Face</span>
-                  <input type="number" value={localSettings.archersPerTarget || 2} onChange={e => updateSettings({ archersPerTarget: parseInt(e.target.value) || 1 })} className="block mt-1 w-full rounded-lg border-slate-200 p-3 border font-bold outline-none focus:border-arcus-red text-slate-900" min="1" max="4" />
+                  <input
+                    type="number"
+                    value={localSettings.archersPerTarget || 2}
+                    onChange={e => {
+                      const val = Math.min(4, Math.max(1, parseInt(e.target.value) || 1));
+                      updateSettings({
+                        archersPerTarget: val,
+                        ...(localSettings.autoTargetConfig
+                          ? { autoTargetConfig: { ...localSettings.autoTargetConfig, archersPerTarget: val } }
+                          : {})
+                      });
+                    }}
+                    className="block mt-1 w-full rounded-lg border-slate-200 p-3 border font-bold outline-none focus:border-arcus-red text-slate-900"
+                    min="1"
+                    max="4"
+                  />
                 </label>
               </div>
 
@@ -2211,11 +2226,14 @@ const AdminPanel: React.FC<Props> = ({
                               toast.error("Data event belum siap.");
                               return;
                             }
-                            const { updatedArchers } = reallocateAllParticipants(event, localSettings.autoTargetConfig);
+                            const { updatedArchers } = reallocateAllParticipants(
+                              { ...event, settings: localSettings },
+                              localSettings.autoTargetConfig
+                            );
                             if (onBulkUpdateArchers) {
                               onBulkUpdateArchers(updatedArchers);
                             }
-                            toast.success(`✓ Berhasil! Nomor bantalan telah disinkronkan untuk ${updatedArchers.length} atlet sesuai ${localSettings.autoTargetConfig?.model === 'MODEL_2_SPLIT_BLOCKS' ? 'Model 2' : 'Model 1'}.`);
+                            toast.success(`✓ Berhasil! Nomor bantalan (${localSettings.totalTargets || 10} bantalan/sesi, otomatis lanjut Sesi 2 jika penuh) telah disinkronkan untuk ${updatedArchers.length} atlet.`);
                           }}
                           className="px-4 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-md shadow-purple-600/20 active:scale-95 transition-all shrink-0"
                         >
