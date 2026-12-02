@@ -4,7 +4,7 @@ import {
   ChevronRight, ChevronLeft, Trash2, ScanLine, ShieldCheck, Lock, LogOut, Eye, Swords
 } from 'lucide-react';
 import { ArcheryEvent, ScoreEntry, Archer, TargetType, ScoreLog, CategoryType, ScorerAccess } from '../types';
-import { getCategoryDisplayName } from '../constants';
+import { getCategoryDisplayName, sortCategoriesByAge } from '../constants';
 import { findCategoryConfig } from '../lib/firestoreUtils';
 import {
   getCategoryScoringStages,
@@ -13,6 +13,7 @@ import {
 } from '../lib/bracketSeeding';
 import { sortArrowsDescending } from '../lib/scoreSorting';
 import QRScanner from './QRScanner';
+import { useTranslation } from '../lib/i18n';
 
 interface Props {
   state: ArcheryEvent;
@@ -24,6 +25,7 @@ interface Props {
 }
 
 const ScoringPanel: React.FC<Props> = ({ state, currentScorer, onSaveScore, onBack, onLogoutScorer, onOpenElimination }) => {
+  const { t, lang } = useTranslation();
   const [selectedCategory, setSelectedCategory] = useState<string | 'ALL'>('ALL');
   const [showAllFallback, setShowAllFallback] = useState(false);
 
@@ -97,14 +99,17 @@ const ScoringPanel: React.FC<Props> = ({ state, currentScorer, onSaveScore, onBa
   }, [state.archers, allowedTargets, isFocusedFilterActive, activeWaves, activeCategories]);
 
   const availableCategories = useMemo(() => {
-    return Array.from(
-      new Set(
-        scopedArchers
-          .map(a => a.category)
-          .filter((cat): cat is string => Boolean(cat))
-      )
+    return sortCategoriesByAge(
+      Array.from(
+        new Set(
+          scopedArchers
+            .map(a => a.category)
+            .filter((cat): cat is string => Boolean(cat))
+        )
+      ),
+      state.settings?.categoryConfigs
     );
-  }, [scopedArchers]);
+  }, [scopedArchers, state.settings?.categoryConfigs]);
 
   // Keep selectedTarget inside allowedTargets and auto-jump to first target with active archers if current target is empty
   useEffect(() => {
@@ -506,12 +511,28 @@ const ScoringPanel: React.FC<Props> = ({ state, currentScorer, onSaveScore, onBa
       return acc + scoreVal;
     }, 0);
     
-    // Calculate counts for tie-break based on target type
+    // Calculate counts for tie-break based on target type and configured highestScore1/2
     const targetType = config.targetType;
     let count6 = 0;
     let count5 = 0;
 
-    if (targetType === TargetType.PUTA || targetType === TargetType.TRADITIONAL_PUTA) {
+    if (config.highestScore1 || config.highestScore2) {
+      const h1 = config.highestScore1;
+      const h2 = config.highestScore2;
+      count6 = sortedArrows.filter(v => {
+        if (v === -1) return false;
+        if (h1 === '10+X') return v === 10 || v === 'X';
+        if (h1 === 'X') return v === 'X';
+        const num = parseInt(h1 || '', 10);
+        return !isNaN(num) ? v === num : false;
+      }).length;
+      count5 = sortedArrows.filter(v => {
+        if (v === -1) return false;
+        if (h2 === 'X') return v === 'X';
+        const num = parseInt(h2 || '', 10);
+        return !isNaN(num) ? v === num : false;
+      }).length;
+    } else if (targetType === TargetType.PUTA || targetType === TargetType.TRADITIONAL_PUTA) {
       count6 = sortedArrows.filter(v => v === 2).length;
       count5 = sortedArrows.filter(v => v === 1).length;
     } else if (targetType === TargetType.TRADITIONAL_6_RING) {
@@ -737,10 +758,10 @@ const ScoringPanel: React.FC<Props> = ({ state, currentScorer, onSaveScore, onBa
             <button onClick={onBack} className="p-2 sm:p-3 bg-slate-100 rounded-lg active:scale-90 text-slate-600 shrink-0"><ArrowLeft className="w-5 h-5 sm:w-6 sm:h-6" /></button>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                <h2 className="text-sm sm:text-base font-black uppercase font-oswald leading-none tracking-tight text-slate-900">Bantalan {selectedTarget}</h2>
+                <h2 className="text-sm sm:text-base font-black uppercase font-oswald leading-none tracking-tight text-slate-900">{t('scoring.target')} {selectedTarget}</h2>
                 {currentScorer?.assignedTargets && currentScorer.assignedTargets.length > 0 && (
                   <span className="hidden sm:inline-flex px-2 py-0.5 bg-purple-100 text-purple-700 text-[8px] font-black rounded-md uppercase tracking-wider items-center gap-1 border border-purple-200">
-                    <Lock className="w-2.5 h-2.5" /> Bantalan {allowedTargets.join(', ')}
+                    <Lock className="w-2.5 h-2.5" /> {t('scoring.target')} {allowedTargets.join(', ')}
                   </span>
                 )}
                 <button
@@ -754,12 +775,12 @@ const ScoringPanel: React.FC<Props> = ({ state, currentScorer, onSaveScore, onBa
                   title={quickSaveMode ? 'Mode Simpan 1-Klik aktif: tekan Simpan langsung menyimpan tanpa popup' : 'Mode Verifikasi aktif: tampilkan popup teliti sebelum simpan'}
                 >
                   <ShieldCheck className="w-2.5 h-2.5" />
-                  <span>{quickSaveMode ? 'Simpan 1-Klik' : 'Verifikasi'}</span>
+                  <span>{quickSaveMode ? t('scoring.quickSave') : t('scoring.verifyMode')}</span>
                 </button>
               </div>
               <div className="flex items-center gap-2 mt-0.5 sm:mt-1">
                 <p className="text-[9px] font-bold uppercase tracking-wider text-slate-700 truncate">
-                  {currentScorer ? `Petugas: ${currentScorer.name}` : 'Field Score Terminal'}
+                  {currentScorer ? `${t('scoring.officer')}: ${currentScorer.name}` : 'Field Score Terminal'}
                 </p>
                 {currentScorer && onLogoutScorer && (
                   <button
@@ -770,9 +791,9 @@ const ScoringPanel: React.FC<Props> = ({ state, currentScorer, onSaveScore, onBa
                       }
                     }}
                     className="inline-flex items-center gap-1 text-[8px] font-black uppercase text-red-600 hover:text-red-700 bg-red-50 hover:bg-red-100 px-1.5 py-0.5 rounded border border-red-200 transition-colors active:scale-95 shrink-0"
-                    title="Ganti Petugas / Keluar"
+                    title={t('nav.logout')}
                   >
-                    <LogOut className="w-2.5 h-2.5" /> Keluar
+                    <LogOut className="w-2.5 h-2.5" /> {t('nav.logout')}
                   </button>
                 )}
               </div>
@@ -804,7 +825,7 @@ const ScoringPanel: React.FC<Props> = ({ state, currentScorer, onSaveScore, onBa
                 onClick={() => setSelectedCategory('ALL')}
                 className={`px-4 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest border transition-all shrink-0 ${selectedCategory === 'ALL' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-200 text-slate-600'}`}
               >
-                ALL
+                {t('common.all').toUpperCase()}
               </button>
             )}
             {availableCategories.map((cat) => (
@@ -814,7 +835,7 @@ const ScoringPanel: React.FC<Props> = ({ state, currentScorer, onSaveScore, onBa
                 onClick={() => setSelectedCategory(cat)}
                 className={`px-4 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest border whitespace-nowrap transition-all shrink-0 ${selectedCategory === cat ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-200 text-slate-600'}`}
               >
-                {getCategoryDisplayName(cat, state.settings?.categoryConfigs)}
+                {getCategoryDisplayName(cat, state.settings?.categoryConfigs, lang)}
               </button>
             ))}
             {availableCategories.length === 0 && (

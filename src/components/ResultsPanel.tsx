@@ -1,13 +1,15 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Trophy, Medal, Download, Printer, ArrowLeft, Target, Award, Info, Trash2, ChevronRight, BarChart3, FileText, FileSpreadsheet } from 'lucide-react';
 import { ArcheryEvent, CategoryType, Archer, TargetType, TournamentSettings } from '../types';
-import { CATEGORY_LABELS, getCategoryDisplayName } from '../constants';
+import { CATEGORY_LABELS, getCategoryDisplayName, sortCategoriesByAge } from '../constants';
 import { findCategoryConfig } from '../lib/firestoreUtils';
+import { buildAutoTeamsFromQualification, computeArrowHighCounts } from '../lib/bracketSeeding';
+import { isTeamCategory } from '../lib/worldArcheryPresets';
 import { toast } from 'sonner';
 import ArcusLogo from './ArcusLogo';
 import PrintRoundReportModal from './PrintRoundReportModal';
-import PrintCertificateModal from './PrintCertificateModal';
 import { exportToExcel, exportToCSV } from '../lib/excelHelper';
+import { useTranslation } from '../lib/i18n';
 
 interface Props {
   state: ArcheryEvent;
@@ -18,16 +20,32 @@ interface Props {
 }
 
 export default function ResultsPanel({ state, onResetScores, onSaveSettings, onViewMedalStandings, onBack }: Props) {
-  const [activeCategory, setActiveCategory] = useState<CategoryType | string>(CategoryType.ADULT_PUTRA);
+  const { t, lang } = useTranslation();
   const eventCategories = useMemo(() => {
     if (state.settings?.categoryConfigs && Object.keys(state.settings.categoryConfigs).length > 0) {
-      return Object.keys(state.settings.categoryConfigs).filter(c => c !== CategoryType.OFFICIAL);
+      return sortCategoriesByAge(
+        Object.keys(state.settings.categoryConfigs).filter(c => c !== CategoryType.OFFICIAL),
+        state.settings?.categoryConfigs
+      );
     }
-    return (Object.keys(CategoryType) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL);
+    return sortCategoriesByAge(
+      (Object.keys(CategoryType) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL),
+      state.settings?.categoryConfigs
+    );
   }, [state.settings?.categoryConfigs]);
+
+  const [activeCategory, setActiveCategory] = useState<CategoryType | string>(() => {
+    return eventCategories[0] || CategoryType.ADULT_PUTRA;
+  });
+
+  useEffect(() => {
+    if (eventCategories.length > 0 && !eventCategories.includes(activeCategory as any)) {
+      setActiveCategory(eventCategories[0]);
+    }
+  }, [eventCategories, activeCategory]);
+
   const [activeSession, setActiveSession] = useState<string>('QUAL');
   const [showPrintModal, setShowPrintModal] = useState(false);
-  const [showCertificateModal, setShowCertificateModal] = useState(false);
 
   const config = useMemo(() => findCategoryConfig(activeCategory, state.settings?.categoryConfigs), [state.settings, activeCategory]);
 
@@ -44,70 +62,39 @@ export default function ResultsPanel({ state, onResetScores, onSaveSettings, onV
   const rankings = useMemo(() => {
     const archersList = state.archers || [];
     const scoresList = state.scores || [];
-    const data = archersList
-      .filter(a => a.category === activeCategory)
-      .map(archer => {
-        const scores = scoresList.filter(s => s.archerId === archer.id && s.sessionId === activeSession && !s.isDeleted);
-        const total = scores.reduce((acc, curr) => acc + curr.total, 0);
-        
-        const manualSixes = scores.reduce((acc, curr) => acc + (curr.count6 || 0), 0);
-        const manualFives = scores.reduce((acc, curr) => acc + (curr.count5 || 0), 0);
-        
-        const isSmallTarget = config?.targetType === TargetType.PUTA || config?.targetType === TargetType.TRADITIONAL_PUTA;
-        const isSixRing = config?.targetType === TargetType.TRADITIONAL_6_RING;
-        const isFiveRing = config?.targetType === TargetType.FACE_5_RING;
-        
-        const allArrows = scores.flatMap(s => s.arrows || []).filter(v => v !== undefined && v !== -1);
-        
-        let arrowSixes = 0;
-        let arrowFives = 0;
+    const manualArchers = archersList.filter(a => a.category === activeCategory);
 
-        const h1 = config?.highestScore1;
-        const h2 = config?.highestScore2;
+    const isAutoTeam =
+      manualArchers.length === 0 &&
+      activeSession === 'QUAL' &&
+      isTeamCategory(String(activeCategory), config) &&
+      (config?.waTeamSource === 'AUTO_CLUB' || config?.waTeamSource === 'AUTO_REGION');
 
-        if (h1 || h2) {
-          arrowSixes = allArrows.filter(v => {
-            if (h1 === '10+X') return v === 10 || v === 'X';
-            if (h1 === 'X') return v === 'X';
-            const num = parseInt(h1 || '');
-            return !isNaN(num) ? v === num : false;
-          }).length;
+    const data = isAutoTeam
+      ? buildAutoTeamsFromQualification(String(activeCategory), config, archersList, scoresList)
+      : manualArchers
+          .map(archer => {
+            const scores = scoresList.filter(s => s.archerId === archer.id && s.sessionId === activeSession && !s.isDeleted);
+            const total = scores.reduce((acc, curr) => acc + curr.total, 0);
 
-          arrowFives = allArrows.filter(v => {
-            if (h2 === 'X') return v === 'X';
-            const num = parseInt(h2 || '');
-            return !isNaN(num) ? v === num : false;
-          }).length;
-        } else if (isSmallTarget) {
-          arrowSixes = allArrows.filter(v => v === 2).length;
-          arrowFives = allArrows.filter(v => v === 1).length;
-        } else if (isSixRing) {
-          arrowSixes = allArrows.filter(v => v === 6).length;
-          arrowFives = allArrows.filter(v => v === 5).length;
-        } else if (isFiveRing) {
-          arrowSixes = allArrows.filter(v => v === 5).length;
-          arrowFives = allArrows.filter(v => v === 4).length;
-        } else if (config?.targetType === TargetType.FACE_MEGA_MENDUNG) {
-          arrowSixes = allArrows.filter(v => v === 10).length;
-          arrowFives = allArrows.filter(v => v === 9).length;
-        } else {
-          // Standard 10-ring
-          arrowSixes = allArrows.filter(v => v === 'X' || v === 10).length;
-          arrowFives = allArrows.filter(v => v === 9).length;
-        }
-        
-        const hasManual = scores.some(s => s.count6 !== undefined && s.count6 !== 0);
-        const sixes = hasManual ? manualSixes : arrowSixes;
-        const fives = hasManual ? manualFives : arrowFives;
-        
-        return { ...archer, total, sixes, fives };
-      })
-      .filter(a => activeSession === 'QUAL' || a.total > 0) // Jika bukan kualifikasi, hanya tampilkan yang ada skor di sesi tersebut
-      .sort((a, b) => {
-        if (b.total !== a.total) return b.total - a.total;
-        if (b.sixes !== a.sixes) return b.sixes - a.sixes;
-        return b.fives - a.fives;
-      });
+            const manualSixes = scores.reduce((acc, curr) => acc + (curr.count6 || 0), 0);
+            const manualFives = scores.reduce((acc, curr) => acc + (curr.count5 || 0), 0);
+
+            const allArrows = scores.flatMap(s => s.arrows || []).filter(v => v !== undefined && v !== -1);
+            const { arrowSixes, arrowFives } = computeArrowHighCounts(allArrows, config);
+
+            const hasManual = allArrows.length === 0 && scores.some(s => s.count6 !== undefined && s.count6 !== 0);
+            const sixes = hasManual ? manualSixes : (allArrows.length > 0 ? arrowSixes : manualSixes);
+            const fives = hasManual ? manualFives : (allArrows.length > 0 ? arrowFives : manualFives);
+
+            return { ...archer, total, sixes, fives };
+          })
+          .filter(a => activeSession === 'QUAL' || a.total > 0)
+          .sort((a, b) => {
+            if (b.total !== a.total) return b.total - a.total;
+            if (b.sixes !== a.sixes) return b.sixes - a.sixes;
+            return b.fives - a.fives;
+          });
 
     return data.map((item, idx, arr) => {
       const isTie = arr.some((other, oIdx) => 
@@ -127,7 +114,7 @@ export default function ResultsPanel({ state, onResetScores, onSaveSettings, onV
       
       return { ...item, tieLabel, displayRank };
     });
-  }, [state, activeCategory, config]);
+  }, [state, activeCategory, activeSession, config]);
 
   const tieBreakLabels = useMemo(() => {
     if (config?.highestScore1 || config?.highestScore2) {
@@ -159,69 +146,40 @@ export default function ResultsPanel({ state, onResetScores, onSaveSettings, onV
     // Calculate for all categories
     const archersList = state.archers || [];
     const scoresList = state.scores || [];
-    (Object.keys(CategoryType) as CategoryType[])
-      .filter(c => c !== CategoryType.OFFICIAL)
-      .forEach(cat => {
+    eventCategories.forEach(cat => {
         const catConfig = findCategoryConfig(cat, state.settings?.categoryConfigs);
-        const data = archersList
-          .filter(a => a.category === cat)
-          .map(archer => {
-            const scores = scoresList.filter(s => s.archerId === archer.id && s.sessionId === activeSession && !s.isDeleted);
-            const total = scores.reduce((acc, curr) => acc + curr.total, 0);
-            
-            const manualSixes = scores.reduce((acc, curr) => acc + (curr.count6 || 0), 0);
-            const manualFives = scores.reduce((acc, curr) => acc + (curr.count5 || 0), 0);
-            
-            const isSmallTarget = catConfig?.targetType === TargetType.PUTA || catConfig?.targetType === TargetType.TRADITIONAL_PUTA;
-            const isSixRing = catConfig?.targetType === TargetType.TRADITIONAL_6_RING;
-            const allArrows = scores.flatMap(s => s.arrows || []).filter(v => v !== undefined && v !== -1);
-            
-            let arrowSixes = 0;
-            let arrowFives = 0;
+        const manualArchers = archersList.filter(a => a.category === cat);
+        const isAutoTeam =
+          manualArchers.length === 0 &&
+          activeSession === 'QUAL' &&
+          isTeamCategory(String(cat), catConfig) &&
+          (catConfig?.waTeamSource === 'AUTO_CLUB' || catConfig?.waTeamSource === 'AUTO_REGION');
 
-            const h1 = catConfig?.highestScore1;
-            const h2 = catConfig?.highestScore2;
-            if (h1 || h2) {
-              arrowSixes = allArrows.filter(v => {
-                if (h1 === '10+X') return v === 10 || v === 'X';
-                if (h1 === 'X') return v === 'X';
-                const num = parseInt(h1 || '');
-                return !isNaN(num) ? v === num : false;
-              }).length;
-              arrowFives = allArrows.filter(v => {
-                if (h2 === 'X') return v === 'X';
-                const num = parseInt(h2 || '');
-                return !isNaN(num) ? v === num : false;
-              }).length;
-            } else if (isSmallTarget) {
-              arrowSixes = allArrows.filter(v => v === 2).length;
-              arrowFives = allArrows.filter(v => v === 1).length;
-            } else if (isSixRing) {
-              arrowSixes = allArrows.filter(v => v === 6).length;
-              arrowFives = allArrows.filter(v => v === 5).length;
-            } else if (catConfig?.targetType === TargetType.FACE_5_RING) {
-              arrowSixes = allArrows.filter(v => v === 5).length;
-              arrowFives = allArrows.filter(v => v === 4).length;
-            } else if (catConfig?.targetType === TargetType.FACE_MEGA_MENDUNG) {
-              arrowSixes = allArrows.filter(v => v === 10).length;
-              arrowFives = allArrows.filter(v => v === 9).length;
-            } else {
-              arrowSixes = allArrows.filter(v => v === 'X' || v === 10).length;
-              arrowFives = allArrows.filter(v => v === 9).length;
-            }
-            
-            const hasManual = scores.some(s => s.count6 !== undefined && s.count6 !== 0);
-            const sixes = hasManual ? manualSixes : arrowSixes;
-            const fives = hasManual ? manualFives : arrowFives;
-            
-            return { ...archer, total, sixes, fives };
-          })
-          .filter(a => activeSession === 'QUAL' || a.total > 0)
-          .sort((a, b) => {
-            if (b.total !== a.total) return b.total - a.total;
-            if (b.sixes !== a.sixes) return b.sixes - a.sixes;
-            return b.fives - a.fives;
-          });
+        const data = isAutoTeam
+          ? buildAutoTeamsFromQualification(String(cat), catConfig, archersList, scoresList)
+          : manualArchers
+              .map(archer => {
+                const scores = scoresList.filter(s => s.archerId === archer.id && s.sessionId === activeSession && !s.isDeleted);
+                const total = scores.reduce((acc, curr) => acc + curr.total, 0);
+
+                const manualSixes = scores.reduce((acc, curr) => acc + (curr.count6 || 0), 0);
+                const manualFives = scores.reduce((acc, curr) => acc + (curr.count5 || 0), 0);
+
+                const allArrows = scores.flatMap(s => s.arrows || []).filter(v => v !== undefined && v !== -1);
+                const { arrowSixes, arrowFives } = computeArrowHighCounts(allArrows, catConfig);
+
+                const hasManual = allArrows.length === 0 && scores.some(s => s.count6 !== undefined && s.count6 !== 0);
+                const sixes = hasManual ? manualSixes : (allArrows.length > 0 ? arrowSixes : manualSixes);
+                const fives = hasManual ? manualFives : (allArrows.length > 0 ? arrowFives : manualFives);
+
+                return { ...archer, total, sixes, fives };
+              })
+              .filter(a => activeSession === 'QUAL' || a.total > 0)
+              .sort((a, b) => {
+                if (b.total !== a.total) return b.total - a.total;
+                if (b.sixes !== a.sixes) return b.sixes - a.sixes;
+                return b.fives - a.fives;
+              });
 
         const ranked = data.map((item, idx, arr) => {
           const isTie = arr.some((other, oIdx) => 
@@ -342,7 +300,7 @@ export default function ResultsPanel({ state, onResetScores, onSaveSettings, onV
             <div className="flex items-center gap-1.5 md:gap-3">
               <ArcusLogo className="w-7 h-7 md:w-10 md:h-10" />
               <div className="flex flex-col">
-                <h2 className="text-[10px] md:text-xl font-black font-oswald uppercase italic leading-none tracking-tighter text-slate-900">Hasil Lomba</h2>
+                <h2 className="text-[10px] md:text-xl font-black font-oswald uppercase italic leading-none tracking-tighter text-slate-900">{t('results.title')}</h2>
                 <span className="text-[5px] md:text-[8px] font-black text-arcus-red uppercase tracking-[0.2em]">Tournament OS</span>
               </div>
             </div>
@@ -352,43 +310,35 @@ export default function ResultsPanel({ state, onResetScores, onSaveSettings, onV
               <button 
                 onClick={onViewMedalStandings}
                 className="bg-slate-900 hover:bg-arcus-red text-white px-3 md:px-4 py-1.5 md:py-2.5 rounded-lg md:rounded-2xl text-[8px] md:text-[10px] font-black uppercase tracking-widest transition-all shadow-md flex items-center gap-1 md:gap-1.5 whitespace-nowrap group"
-                title="Lihat Klasemen Medali per Daerah atau Klub (Juara Umum)"
+                title={t('results.medalStandings')}
               >
                 <Trophy className="w-3.5 h-3.5 md:w-4 md:h-4 text-amber-400 group-hover:scale-110 transition-transform" />
-                <span>KLASEMEN MEDALI</span>
+                <span>{t('results.medalStandings')}</span>
               </button>
             )}
             <button 
-              onClick={() => setShowCertificateModal(true)}
-              className="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 px-3 md:px-4 py-1.5 md:py-2.5 rounded-lg md:rounded-2xl text-[8px] md:text-[10px] font-black uppercase tracking-widest transition-all shadow-md flex items-center gap-1 md:gap-1.5 whitespace-nowrap group"
-              title="Cetak dan Kustomisasi E-Sertifikat Juara & Peserta untuk Kategori Ini"
-            >
-              <Award className="w-3.5 h-3.5 md:w-4 md:h-4 group-hover:scale-110 transition-transform" />
-              <span>E-SERTIFIKAT</span>
-            </button>
-            <button 
               onClick={() => setShowPrintModal(true)}
               className="bg-red-600 text-white px-3 md:px-4 py-1.5 md:py-2.5 rounded-lg md:rounded-2xl text-[8px] md:text-[10px] font-black uppercase tracking-widest hover:bg-slate-900 transition-all shadow-md flex items-center gap-1 md:gap-1.5 whitespace-nowrap"
-              title="Pusat Cetak & Laporan Skor Babak (Data Master)"
+              title={t('results.printReport')}
             >
               <Printer className="w-3.5 h-3.5 md:w-4 md:h-4" />
-              <span>CETAK LAPORAN RESMI</span>
+              <span>{t('results.printReport')}</span>
             </button>
             <button 
               onClick={handleExportExcel}
               className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 md:px-4 py-1.5 md:py-2.5 rounded-lg md:rounded-2xl text-[8px] md:text-[10px] font-black uppercase tracking-widest transition-all shadow-md flex items-center gap-1 md:gap-1.5 whitespace-nowrap group"
-              title="Unduh rekapitulasi hasil skor dalam format tabel Excel (.xlsx)"
+              title={t('common.exportExcel')}
             >
               <FileSpreadsheet className="w-3.5 h-3.5 md:w-4 md:h-4 group-hover:scale-110 transition-transform" />
-              <span>EKSPOR EXCEL</span>
+              <span>{t('common.exportExcel').toUpperCase()}</span>
             </button>
             <button 
               onClick={handleDownloadCSV}
               className="bg-slate-900 text-white px-2.5 md:px-4 py-1.5 md:py-2.5 rounded-lg md:rounded-2xl text-[8px] md:text-[10px] font-black uppercase tracking-widest hover:bg-slate-800 transition-all shadow-md flex items-center gap-1 md:gap-1.5 whitespace-nowrap group"
-              title="Unduh format teks CSV (.csv)"
+              title={t('common.csv')}
             >
               <Download className="w-3.5 h-3.5 md:w-4 md:h-4 group-hover:scale-110 transition-transform" />
-              <span>CSV</span>
+              <span>{t('common.csv')}</span>
             </button>
           </div>
         </div>
@@ -404,8 +354,8 @@ export default function ResultsPanel({ state, onResetScores, onSaveSettings, onV
                   <BarChart3 className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-xl font-black font-oswald uppercase italic text-slate-900 leading-none">Babak Pertandingan</h3>
-                  <p className="text-[9px] font-bold text-slate-700 uppercase tracking-widest mt-1">Tampilkan hasil berdasarkan babak (Kualifikasi/Eliminasi)</p>
+                  <h3 className="text-xl font-black font-oswald uppercase italic text-slate-900 leading-none">{t('results.matchStageTitle')}</h3>
+                  <p className="text-[9px] font-bold text-slate-700 uppercase tracking-widest mt-1">{t('results.matchStageDesc')}</p>
                 </div>
               </div>
               <div className="flex gap-2 overflow-x-auto no-scrollbar">
@@ -415,16 +365,14 @@ export default function ResultsPanel({ state, onResetScores, onSaveSettings, onV
                     onClick={() => setActiveSession(sess)}
                     className={`px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest border transition-all ${activeSession === sess ? 'bg-slate-900 border-slate-900 text-white shadow-lg' : 'bg-slate-50 border-slate-200 text-slate-700 hover:text-slate-600'}`}
                   >
-                    {sess === 'QUAL' ? 'KUALIFIKASI' : (sess || '').replace('ELIM_', 'ELIMINASI TOP ')}
+                    {sess === 'QUAL' ? t('live.qualification') : (sess || '').replace('ELIM_', 'ELIMINASI TOP ')}
                   </button>
                 ))}
               </div>
             </div>
 
             <div className="flex gap-2 overflow-x-auto no-scrollbar">
-              {(Object.keys(CategoryType) as CategoryType[])
-                .filter(c => c !== CategoryType.OFFICIAL)
-                .map(cat => (
+              {eventCategories.map(cat => (
                 <button 
                   key={cat}
                   onClick={() => {
@@ -435,7 +383,7 @@ export default function ResultsPanel({ state, onResetScores, onSaveSettings, onV
                     activeCategory === cat ? 'bg-arcus-red text-white shadow-lg shadow-arcus-red/20' : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  {CATEGORY_LABELS[cat]}
+                  {getCategoryDisplayName(cat, state.settings?.categoryConfigs, lang)}
                 </button>
               ))}
             </div>
@@ -450,7 +398,7 @@ export default function ResultsPanel({ state, onResetScores, onSaveSettings, onV
               <div className="flex flex-col items-center order-2 md:order-1">
                 <div className="w-28 h-28 bg-slate-100 rounded-2xl flex items-center justify-center mb-4 relative shadow-sm border-2 border-white">
                   <Medal className="w-12 h-12 text-slate-700" />
-                  <div className="absolute -bottom-3 bg-slate-900 text-white px-3 py-1 rounded-lg text-[9px] font-black uppercase italic">Silver</div>
+                  <div className="absolute -bottom-3 bg-slate-900 text-white px-3 py-1 rounded-lg text-[9px] font-black uppercase italic">{t('results.silver')}</div>
                 </div>
                 <div className="text-center">
                   <p className="text-lg font-black font-oswald uppercase italic text-slate-900 leading-none mb-1">{rankings[1].name}</p>
@@ -465,7 +413,7 @@ export default function ResultsPanel({ state, onResetScores, onSaveSettings, onV
               <div className="flex flex-col items-center order-1 md:order-2 md:-mx-2 relative z-10">
                 <div className="w-40 h-40 bg-arcus-sun rounded-3xl flex items-center justify-center mb-6 relative shadow-lg border-4 border-white">
                   <Trophy className="w-20 h-20 text-black" />
-                  <div className="absolute -bottom-4 bg-arcus-red text-white px-6 py-1.5 rounded-xl text-[10px] font-black uppercase italic shadow-md">Winner</div>
+                  <div className="absolute -bottom-4 bg-arcus-red text-white px-6 py-1.5 rounded-xl text-[10px] font-black uppercase italic shadow-md">{t('results.winner')}</div>
                 </div>
                 <div className="text-center">
                   <p className="text-2xl font-black font-oswald uppercase italic text-slate-900 leading-none mb-1">{rankings[0].name}</p>
@@ -480,7 +428,7 @@ export default function ResultsPanel({ state, onResetScores, onSaveSettings, onV
               <div className="flex flex-col items-center order-3">
                 <div className="w-28 h-28 bg-orange-50 rounded-2xl flex items-center justify-center mb-4 relative shadow-sm border-2 border-white">
                   <Medal className="w-12 h-12 text-orange-400" />
-                  <div className="absolute -bottom-3 bg-slate-900 text-white px-3 py-1 rounded-lg text-[9px] font-black uppercase italic">Bronze</div>
+                  <div className="absolute -bottom-3 bg-slate-900 text-white px-3 py-1 rounded-lg text-[9px] font-black uppercase italic">{t('results.bronze')}</div>
                 </div>
                 <div className="text-center">
                   <p className="text-lg font-black font-oswald uppercase italic text-slate-900 leading-none mb-1">{rankings[2].name}</p>
@@ -497,9 +445,9 @@ export default function ResultsPanel({ state, onResetScores, onSaveSettings, onV
           <div className="bg-slate-50 px-8 py-4 flex items-center justify-between border-b border-slate-100">
             <h3 className="text-lg font-black font-oswald uppercase italic text-slate-900 flex items-center gap-3">
               <Award className="w-5 h-5 text-arcus-red" />
-              Leaderboard Lengkap
+              {t('results.fullLeaderboard')}
             </h3>
-            <span className="text-[9px] font-bold text-slate-700 uppercase tracking-widest">{getCategoryDisplayName(activeCategory, state.settings?.categoryConfigs)}</span>
+            <span className="text-[9px] font-bold text-slate-700 uppercase tracking-widest">{getCategoryDisplayName(activeCategory, state.settings?.categoryConfigs, lang)}</span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left">
@@ -534,6 +482,11 @@ export default function ResultsPanel({ state, onResetScores, onSaveSettings, onV
                         )}
                       </div>
                       <p className="text-[10px] md:hidden font-semibold text-slate-500 uppercase mt-0.5">{row.club}{row.region ? ` • ${row.region}` : ''}</p>
+                      {(row as any).isTeamEntry && (row as any).teamMembers && (row as any).teamMembers.length > 0 && (
+                        <p className="text-[10px] font-bold text-blue-700 mt-0.5">
+                          Anggota: {(row as any).teamMembers.map((tm: any) => tm.name).filter(Boolean).join(' • ')}
+                        </p>
+                      )}
                     </td>
                     <td className="px-4 md:px-6 py-2 md:py-3 hidden md:table-cell">
                       <p className="text-xs font-semibold text-slate-700 uppercase tracking-wider">{row.club}</p>
@@ -597,16 +550,6 @@ export default function ResultsPanel({ state, onResetScores, onSaveSettings, onV
           initialCategory={activeCategory as CategoryType}
           initialRound={activeSession === 'QUAL' ? 'QUAL_QUALIFIED' : 'QUAL'}
           onClose={() => setShowPrintModal(false)}
-        />
-      )}
-
-      {showCertificateModal && (
-        <PrintCertificateModal
-          isOpen={showCertificateModal}
-          event={state}
-          initialCategory={activeCategory as CategoryType}
-          onSaveSettings={onSaveSettings}
-          onClose={() => setShowCertificateModal(false)}
         />
       )}
     </div>

@@ -54,9 +54,11 @@ import {
   ScoreLog,
   CategoryType,
   Archer,
-  ScorerAccess
+  ScorerAccess,
+  TournamentArcheryType
 } from './types';
 import { STORAGE_KEY, DEFAULT_GLOBAL_SETTINGS } from './constants';
+import { generateModernCategoryConfigs, getDefaultModernTournamentConfig } from './lib/worldArcheryPresets';
 
 // Clean imports for components
 import LandingPage from './components/LandingPage';
@@ -3107,9 +3109,13 @@ export default function App() {
              const isScorer = (e as any).scorerAccess?.some((s: any) => s && s.email === appState.currentUser?.email);
              return !!(isOwner || isScorer);
           })}
-          onCreateEvent={async (name, isFree, description, promoCode, contactPhone) => {
+          onCreateEvent={async (name, isFree, description, promoCode, contactPhone, archeryType) => {
              const id = `evt_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
              const organizerPhoneNumber = contactPhone || appState.currentUser?.phone || '';
+             const resolvedArcheryType: TournamentArcheryType = archeryType || 'TRADITIONAL';
+             const initialModernConfig = resolvedArcheryType === 'MODERN_WA' ? getDefaultModernTournamentConfig() : undefined;
+             const initialCatConfigs = initialModernConfig ? generateModernCategoryConfigs(initialModernConfig) : undefined;
+
              const newEvent: ArcheryEvent = {
                id,
                ownerId: appState.currentUser?.id || appState.currentUser?.email || '',
@@ -3123,11 +3129,14 @@ export default function App() {
                  isFreeEvent: !!isFree,
                  usedPromoCode: promoCode || '',
                  description: description || '',
+                 archeryType: resolvedArcheryType,
+                 ...(initialModernConfig ? { modernConfig: initialModernConfig } : {}),
+                 ...(initialCatConfigs ? { categoryConfigs: initialCatConfigs } : {}),
                  archersPerTarget: 2,
                  totalTargets: 1,
-                 totalArrows: 36,
+                 totalArrows: resolvedArcheryType === 'MODERN_WA' ? 72 : 36,
                  arrowsPerEnd: 6,
-                 totalEnds: 6,
+                 totalEnds: resolvedArcheryType === 'MODERN_WA' ? 12 : 6,
                  isActivated: false
                },
                archers: [],
@@ -3160,7 +3169,7 @@ export default function App() {
              // Aggressive sync to cloud
              if (isOnline && db) {
                try {
-                 await setDoc(doc(db, 'events', id), newEvent);
+                 await setDoc(doc(db, 'events', id), sanitizeForFirestore(newEvent));
                  pushNotification('Draft Event Dibuat', 'Tersimpan di cloud.', 'SUCCESS');
                } catch (err: any) {
                  console.error("Create event sync error:", err);

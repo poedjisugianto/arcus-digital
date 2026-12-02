@@ -1,9 +1,67 @@
-import { Archer, BracketPairingSystem, CategoryConfig, Match, ScoreEntry, TargetType } from '../types';
+import { Archer, BracketPairingSystem, CategoryConfig, Match, RegistrationStatus, ScoreEntry, TargetType } from '../types';
+import { buildModernWACategoryKey, getTeamMatchFormat } from './worldArcheryPresets';
 
 export interface RankedArcher extends Archer {
   total: number;
   sixes: number;
   fives: number;
+}
+
+export function computeArrowHighCounts(
+  allArrows: (number | 'X' | 'M' | string)[],
+  config?: Partial<CategoryConfig> | null
+): { arrowSixes: number; arrowFives: number } {
+  const isSmallTarget =
+    config?.targetType === TargetType.PUTA || config?.targetType === TargetType.TRADITIONAL_PUTA;
+  const isSixRing = config?.targetType === TargetType.TRADITIONAL_6_RING;
+  const isFiveRing = config?.targetType === TargetType.FACE_5_RING;
+
+  const h1 = config?.highestScore1;
+  const h2 = config?.highestScore2;
+
+  if (h1 || h2) {
+    const arrowSixes = allArrows.filter(v => {
+      if (h1 === '10+X') return v === 10 || v === 'X' || v === '10';
+      if (h1 === 'X') return v === 'X';
+      const num = parseInt(h1 || '', 10);
+      return !isNaN(num) ? Number(v) === num : false;
+    }).length;
+    const arrowFives = allArrows.filter(v => {
+      if (h2 === 'X') return v === 'X';
+      const num = parseInt(h2 || '', 10);
+      return !isNaN(num) ? Number(v) === num : false;
+    }).length;
+    return { arrowSixes, arrowFives };
+  }
+
+  if (isSmallTarget) {
+    return {
+      arrowSixes: allArrows.filter(v => Number(v) === 2).length,
+      arrowFives: allArrows.filter(v => Number(v) === 1).length
+    };
+  }
+  if (isSixRing) {
+    return {
+      arrowSixes: allArrows.filter(v => Number(v) === 6).length,
+      arrowFives: allArrows.filter(v => Number(v) === 5).length
+    };
+  }
+  if (isFiveRing) {
+    return {
+      arrowSixes: allArrows.filter(v => Number(v) === 5).length,
+      arrowFives: allArrows.filter(v => Number(v) === 4).length
+    };
+  }
+  if (config?.targetType === TargetType.FACE_MEGA_MENDUNG) {
+    return {
+      arrowSixes: allArrows.filter(v => Number(v) === 10).length,
+      arrowFives: allArrows.filter(v => Number(v) === 9).length
+    };
+  }
+  return {
+    arrowSixes: allArrows.filter(v => v === 'X' || Number(v) === 10 || Number(v) === 6).length,
+    arrowFives: allArrows.filter(v => Number(v) === 9 || Number(v) === 5).length
+  };
 }
 
 /**
@@ -72,7 +130,7 @@ export function buildRankedArchersForElimination(
     const stageSession = `ELIM_${smallestStage}`;
     const hasStageScores = archersInCategory.some(archer =>
       scoresList.some(
-        s => s.archerId === archer.id && s.sessionId === stageSession && !s.isDeleted && (s.total || 0) > 0
+        s => s.archerId === archer.id && getNormalizedScoreSession(s.sessionId) === stageSession && !s.isDeleted && (s.total || 0) > 0
       )
     );
     if (hasStageScores) {
@@ -80,41 +138,32 @@ export function buildRankedArchersForElimination(
     }
   }
 
-  const isSmallTarget =
-    config?.targetType === TargetType.PUTA || config?.targetType === TargetType.TRADITIONAL_PUTA;
-  const isSixRing = config?.targetType === TargetType.TRADITIONAL_6_RING;
-  const isFiveRing = config?.targetType === TargetType.FACE_5_RING;
-
   return archersInCategory
     .map(archer => {
-      const archerScores = scoresList.filter(
-        s => s.archerId === archer.id && s.sessionId === baseSession && !s.isDeleted
-      );
-      const total = archerScores.reduce((acc, curr) => acc + curr.total, 0);
+      const latestByEnd = new Map<number, ScoreEntry>();
+      scoresList.forEach(s => {
+        if (!s || s.isDeleted) return;
+        if (String(s.archerId) !== String(archer.id)) return;
+        if (getNormalizedScoreSession(s.sessionId) !== baseSession) return;
+        const endIdx = Number(s.endIndex ?? 0);
+        const prev = latestByEnd.get(endIdx);
+        if (!prev || (s.lastUpdated || 0) >= (prev.lastUpdated || 0)) {
+          latestByEnd.set(endIdx, s);
+        }
+      });
+
+      const archerScores = Array.from(latestByEnd.values());
+      const total = archerScores.reduce((acc, curr) => acc + (curr.total || 0), 0);
 
       const manualSixes = archerScores.reduce((acc, curr) => acc + (curr.count6 || 0), 0);
       const manualFives = archerScores.reduce((acc, curr) => acc + (curr.count5 || 0), 0);
 
-      const allArrows = archerScores.flatMap(s => s.arrows || []).filter(v => v !== -1);
-      let arrowSixes = 0;
-      let arrowFives = 0;
-      if (isSmallTarget) {
-        arrowSixes = allArrows.filter(v => v === 2).length;
-        arrowFives = allArrows.filter(v => v === 1).length;
-      } else if (isSixRing) {
-        arrowSixes = allArrows.filter(v => v === 6).length;
-        arrowFives = allArrows.filter(v => v === 5).length;
-      } else if (isFiveRing) {
-        arrowSixes = allArrows.filter(v => v === 5).length;
-        arrowFives = allArrows.filter(v => v === 4).length;
-      } else {
-        arrowSixes = allArrows.filter(v => v === 'X' || v === 10 || v === 6).length;
-        arrowFives = allArrows.filter(v => v === 9 || v === 5).length;
-      }
+      const allArrows = archerScores.flatMap(s => s.arrows || []).filter(v => v !== undefined && v !== -1);
+      const { arrowSixes, arrowFives } = computeArrowHighCounts(allArrows, config);
 
-      const hasManual = archerScores.some(s => s.count6 !== undefined);
-      const sixes = hasManual ? manualSixes : arrowSixes;
-      const fives = hasManual ? manualFives : arrowFives;
+      const hasManualOnly = allArrows.length === 0 && archerScores.some(s => s.count6 !== undefined);
+      const sixes = hasManualOnly ? manualSixes : (allArrows.length > 0 ? arrowSixes : manualSixes);
+      const fives = hasManualOnly ? manualFives : (allArrows.length > 0 ? arrowFives : manualFives);
 
       return { ...archer, total, sixes, fives };
     })
@@ -124,6 +173,173 @@ export function buildRankedArchersForElimination(
       if (b.sixes !== a.sixes) return b.sixes - a.sixes;
       return b.fives - a.fives;
     });
+}
+
+/**
+ * Membangun daftar tim otomatis dari hasil kualifikasi individu (per Klub atau per Daerah)
+ * jika kategori beregu dikonfigurasi sebagai AUTO_CLUB atau AUTO_REGION.
+ */
+export function buildAutoTeamsFromQualification(
+  teamCategoryKey: string,
+  teamConfig: Partial<CategoryConfig> | null | undefined,
+  allArchers: Archer[],
+  scoresList: ScoreEntry[] = []
+): RankedArcher[] {
+  const format = getTeamMatchFormat(teamCategoryKey, teamConfig);
+  if (!format || !teamConfig?.waDivision || !teamConfig?.waAgeClass) return [];
+
+  const sourceMode = teamConfig.waTeamSource;
+  if (sourceMode !== 'AUTO_CLUB' && sourceMode !== 'AUTO_REGION') return [];
+
+  const groupField = sourceMode === 'AUTO_REGION' ? 'region' : 'club';
+  const division = teamConfig.waDivision;
+  const ageClass = teamConfig.waAgeClass;
+
+  const putraCatKey = buildModernWACategoryKey(division, ageClass, 'INDIVIDUAL_PUTRA');
+  const putriCatKey = buildModernWACategoryKey(division, ageClass, 'INDIVIDUAL_PUTRI');
+
+  const validArchers = (allArchers || []).filter(
+    a => a && a.status !== RegistrationStatus.REJECTED
+  );
+
+  const scoreByArcherId = new Map<string, { total: number; sixes: number; fives: number }>();
+  const rankPool = (list: Archer[]) => {
+    const ranked = buildRankedArchersForElimination(list, scoresList, {
+      ...teamConfig,
+      eliminationStages: [],
+      highestScore1: '10+X',
+      highestScore2: 'X'
+    });
+    ranked.forEach(r => scoreByArcherId.set(r.id, { total: r.total, sixes: r.sixes, fives: r.fives }));
+  };
+
+  rankPool(validArchers.filter(a => String(a.category) === putraCatKey));
+  rankPool(validArchers.filter(a => String(a.category) === putriCatKey));
+
+  const normalizeGroup = (val?: string) => {
+    const cleaned = (val || '').trim().replace(/\s+/g, ' ');
+    if (!cleaned || cleaned === '-' || cleaned.toLowerCase() === 'individu / bebas') return null;
+    return { key: cleaned.toLowerCase(), label: cleaned.toUpperCase() };
+  };
+
+  const groups = new Map<string, { label: string; putra: RankedArcher[]; putri: RankedArcher[] }>();
+  validArchers.forEach(a => {
+    const cat = String(a.category);
+    if (cat !== putraCatKey && cat !== putriCatKey) return;
+    const grp = normalizeGroup(a[groupField]);
+    if (!grp) return;
+
+    if (!groups.has(grp.key)) {
+      groups.set(grp.key, { label: grp.label, putra: [], putri: [] });
+    }
+    const stat = scoreByArcherId.get(a.id) || { total: 0, sixes: 0, fives: 0 };
+    const rankedItem: RankedArcher = { ...a, ...stat };
+    const entry = groups.get(grp.key)!;
+    if (cat === putraCatKey) entry.putra.push(rankedItem);
+    else entry.putri.push(rankedItem);
+  });
+
+  const teams: RankedArcher[] = [];
+  const sortDesc = (a: RankedArcher, b: RankedArcher) => {
+    if (b.total !== a.total) return b.total - a.total;
+    if (b.sixes !== a.sixes) return b.sixes - a.sixes;
+    return b.fives - a.fives;
+  };
+
+  groups.forEach((grp, grpKey) => {
+    grp.putra.sort(sortDesc);
+    grp.putri.sort(sortDesc);
+
+    let selectedMembers: RankedArcher[] = [];
+    if (format === 'TEAM_PUTRA') {
+      if (grp.putra.length < 3) return;
+      selectedMembers = grp.putra.slice(0, 3);
+    } else if (format === 'TEAM_PUTRI') {
+      if (grp.putri.length < 3) return;
+      selectedMembers = grp.putri.slice(0, 3);
+    } else if (format === 'MIXED_TEAM') {
+      if (grp.putra.length < 1 || grp.putri.length < 1) return;
+      selectedMembers = [grp.putra[0], grp.putri[0]];
+    }
+
+    if (selectedMembers.length === 0) return;
+
+    const total = selectedMembers.reduce((s, m) => s + (m.total || 0), 0);
+    const sixes = selectedMembers.reduce((s, m) => s + (m.sixes || 0), 0);
+    const fives = selectedMembers.reduce((s, m) => s + (m.fives || 0), 0);
+
+    teams.push({
+      id: `autoteam_${teamCategoryKey}_${grpKey.replace(/[^a-z0-9]/g, '_')}`,
+      name: `TIM ${grp.label}`,
+      teamName: `TIM ${grp.label}`,
+      isTeamEntry: true,
+      teamMembers: selectedMembers.map(m => ({
+        name: m.name,
+        ktaNumber: m.ktaNumber,
+        gender: String(m.category) === putriCatKey ? 'PUTRI' : 'PUTRA'
+      })),
+      email: '',
+      club: sourceMode === 'AUTO_CLUB' ? grp.label : (selectedMembers[0]?.club || grp.label),
+      region: sourceMode === 'AUTO_REGION' ? grp.label : (selectedMembers[0]?.region || grp.label),
+      category: teamCategoryKey,
+      status: RegistrationStatus.CONFIRMED,
+      targetNo: 0,
+      position: '',
+      wave: 1,
+      pin: '',
+      total,
+      sixes,
+      fives
+    });
+  });
+
+  return teams.sort(sortDesc);
+}
+
+/**
+ * Resolves automatic BYEs in the opening round of a bracket when fewer archers exist than bracket slots.
+ */
+export function resolveBracketAutoByes(matches: Match[], activeCategory: string): Match[] {
+  if (!matches || matches.length === 0) return matches;
+  const maxRound = Math.max(...matches.map(m => parseInt(m.round, 10) || 0));
+  if (maxRound < 4) return matches;
+
+  let updated = [...matches];
+  const openingMatches = updated.filter(m => parseInt(m.round, 10) === maxRound);
+
+  openingMatches.forEach(m => {
+    const hasA = Boolean(m.archerAId);
+    const hasB = Boolean(m.archerBId);
+    if (hasA !== hasB && !m.winnerId && m.scoreA === 0 && m.scoreB === 0) {
+      const winnerId = hasA ? m.archerAId : m.archerBId;
+      if (!winnerId) return;
+      updated = updated.map(item =>
+        item.id === m.id
+          ? {
+              ...item,
+              winnerId,
+              status: 'COMPLETED',
+              tieBreakWinnerReason: 'BYE (Lolos Otomatis Standar World Archery)'
+            }
+          : item
+      );
+      const nextRound = maxRound / 2;
+      if (nextRound >= 2) {
+        const nextMatchNo = Math.ceil((m.matchNo || 1) / 2);
+        const nextMatchId = `m-${activeCategory}-${nextRound}-${nextMatchNo}`;
+        const isA = (m.matchNo || 1) % 2 !== 0;
+        updated = updated.map(item =>
+          item.id === nextMatchId
+            ? isA
+              ? { ...item, archerAId: winnerId }
+              : { ...item, archerBId: winnerId }
+            : item
+        );
+      }
+    }
+  });
+
+  return updated;
 }
 
 /**
@@ -234,10 +450,6 @@ export function buildRankedArchersForSession(
   sessionId: string = 'QUAL'
 ): RankedArcher[] {
   const normTargetSession = getNormalizedScoreSession(sessionId);
-  const isSmallTarget =
-    config?.targetType === TargetType.PUTA || config?.targetType === TargetType.TRADITIONAL_PUTA;
-  const isSixRing = config?.targetType === TargetType.TRADITIONAL_6_RING;
-  const isFiveRing = config?.targetType === TargetType.FACE_5_RING;
 
   return archersInCategory
     .map(archer => {
@@ -259,26 +471,12 @@ export function buildRankedArchersForSession(
       const manualSixes = archerScores.reduce((acc, curr) => acc + (curr.count6 || 0), 0);
       const manualFives = archerScores.reduce((acc, curr) => acc + (curr.count5 || 0), 0);
 
-      const allArrows = archerScores.flatMap(s => s.arrows || []).filter(v => v !== -1);
-      let arrowSixes = 0;
-      let arrowFives = 0;
-      if (isSmallTarget) {
-        arrowSixes = allArrows.filter(v => v === 2).length;
-        arrowFives = allArrows.filter(v => v === 1).length;
-      } else if (isSixRing) {
-        arrowSixes = allArrows.filter(v => v === 6).length;
-        arrowFives = allArrows.filter(v => v === 5).length;
-      } else if (isFiveRing) {
-        arrowSixes = allArrows.filter(v => v === 5).length;
-        arrowFives = allArrows.filter(v => v === 4).length;
-      } else {
-        arrowSixes = allArrows.filter(v => v === 'X' || v === 10 || v === 6).length;
-        arrowFives = allArrows.filter(v => v === 9 || v === 5).length;
-      }
+      const allArrows = archerScores.flatMap(s => s.arrows || []).filter(v => v !== undefined && v !== -1);
+      const { arrowSixes, arrowFives } = computeArrowHighCounts(allArrows, config);
 
-      const hasManual = archerScores.some(s => s.count6 !== undefined);
-      const sixes = hasManual ? manualSixes : arrowSixes;
-      const fives = hasManual ? manualFives : arrowFives;
+      const hasManualOnly = allArrows.length === 0 && archerScores.some(s => s.count6 !== undefined);
+      const sixes = hasManualOnly ? manualSixes : (allArrows.length > 0 ? arrowSixes : manualSixes);
+      const fives = hasManualOnly ? manualFives : (allArrows.length > 0 ? arrowFives : manualFives);
 
       return { ...archer, total, sixes, fives };
     })

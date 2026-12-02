@@ -1,6 +1,7 @@
 import { ArcheryEvent, Archer, CategoryType, Match, TargetType } from '../types';
-import { CATEGORY_LABELS, getCategoryDisplayName } from '../constants';
+import { CATEGORY_LABELS, getCategoryDisplayName, sortCategoriesByAge } from '../constants';
 import { findCategoryConfig } from './firestoreUtils';
+import { buildAutoTeamsFromQualification } from './bracketSeeding';
 
 export type MedalGroupingMode = 'REGION' | 'CLUB';
 export type MedalType = 'GOLD' | 'SILVER' | 'BRONZE';
@@ -102,7 +103,10 @@ export function computeMedalStandings(
   const archerCats = Array.from(
     new Set(activeArchers.map(a => String(a.category)).filter(c => c && c !== CategoryType.OFFICIAL))
   );
-  const categoryKeys = Array.from(new Set([...configuredCats, ...archerCats]));
+  const categoryKeys = sortCategoriesByAge(
+    Array.from(new Set([...configuredCats, ...archerCats])),
+    event.settings?.categoryConfigs
+  );
 
   const availableCategories = categoryKeys.map(cat => ({
     key: cat,
@@ -121,7 +125,13 @@ export function computeMedalStandings(
     const catLabel = getCategoryDisplayName(cat, event.settings?.categoryConfigs) || CATEGORY_LABELS[cat] || cat;
     const catArchers = activeArchers.filter(a => String(a.category) === cat);
 
-    const rankedArchers = catArchers
+    const isAutoTeam =
+      catArchers.length === 0 &&
+      (catConfig?.waTeamSource === 'AUTO_CLUB' || catConfig?.waTeamSource === 'AUTO_REGION');
+
+    const rankedArchers = isAutoTeam
+      ? buildAutoTeamsFromQualification(cat, catConfig, activeArchers, scoresList)
+      : catArchers
       .map(archer => {
         const qualScores = scoresList.filter(
           s => s.archerId === archer.id && s.sessionId === 'QUAL' && !s.isDeleted
@@ -173,12 +183,12 @@ export function computeMedalStandings(
           arrowFives = allArrows.filter(v => v === 9).length;
         }
 
-        const hasManual = qualScores.some(s => s.count6 !== undefined && s.count6 !== 0);
+        const hasManualOnly = allArrows.length === 0 && qualScores.some(s => s.count6 !== undefined && s.count6 !== 0);
         return {
           ...archer,
           total,
-          sixes: hasManual ? manualSixes : arrowSixes,
-          fives: hasManual ? manualFives : arrowFives
+          sixes: hasManualOnly ? manualSixes : (allArrows.length > 0 ? arrowSixes : manualSixes),
+          fives: hasManualOnly ? manualFives : (allArrows.length > 0 ? arrowFives : manualFives)
         };
       })
       .sort((a, b) => {

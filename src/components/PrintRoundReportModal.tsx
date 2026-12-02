@@ -7,8 +7,10 @@ import {
   Search, CheckCircle2, UserCheck, AlertCircle, RefreshCw
 } from 'lucide-react';
 import { ArcheryEvent, CategoryType, Match, Archer, TargetType } from '../types';
-import { CATEGORY_LABELS } from '../constants';
+import { CATEGORY_LABELS, getCategoryDisplayName, sortCategoriesByAge } from '../constants';
 import { findCategoryConfig } from '../lib/firestoreUtils';
+import { buildAutoTeamsFromQualification, computeArrowHighCounts } from '../lib/bracketSeeding';
+import { isTeamCategory } from '../lib/worldArcheryPresets';
 import ArcusLogo from './ArcusLogo';
 import { toast } from 'sonner';
 import { exportToExcel, exportToCSV } from '../lib/excelHelper';
@@ -18,7 +20,7 @@ interface Props {
   isOpen?: boolean;
   onClose: () => void;
   event: ArcheryEvent;
-  initialCategory?: CategoryType;
+  initialCategory?: CategoryType | string;
   initialRound?: string; // 'QUAL', 'QUAL_QUALIFIED', '64', '32', '16', '8', '4', '2', '1', 'BRACKET_ALL', 'FINAL_STANDINGS'
 }
 
@@ -30,7 +32,23 @@ export default function PrintRoundReportModal({
   initialRound = 'QUAL_QUALIFIED' // Default directly to qualification cutoff & advancing archers
 }: Props) {
   if (isOpen === false) return null;
-  const [selectedCategory, setSelectedCategory] = useState<CategoryType>(initialCategory);
+  const eventCategories = useMemo(() => {
+    if (event.settings?.categoryConfigs && Object.keys(event.settings.categoryConfigs).length > 0) {
+      return sortCategoriesByAge(
+        Object.keys(event.settings.categoryConfigs).filter(c => c !== CategoryType.OFFICIAL),
+        event.settings?.categoryConfigs
+      );
+    }
+    return sortCategoriesByAge(
+      (Object.keys(CategoryType) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL),
+      event.settings?.categoryConfigs
+    );
+  }, [event.settings?.categoryConfigs]);
+
+  const [selectedCategory, setSelectedCategory] = useState<CategoryType | string>(() => {
+    if (initialCategory && eventCategories.includes(initialCategory)) return initialCategory;
+    return eventCategories[0] || initialCategory;
+  });
   const [selectedRoundType, setSelectedRoundType] = useState<string>(initialRound);
   const [qualifiedCutoff, setQualifiedCutoff] = useState<number>(32); // Default top 32
   const [onlyQualifiedFilter, setOnlyQualifiedFilter] = useState<boolean>(false);
@@ -42,6 +60,12 @@ export default function PrintRoundReportModal({
   useEffect(() => {
     if (initialCategory) setSelectedCategory(initialCategory);
   }, [initialCategory]);
+
+  useEffect(() => {
+    if (eventCategories.length > 0 && !eventCategories.includes(selectedCategory)) {
+      setSelectedCategory(eventCategories[0]);
+    }
+  }, [eventCategories, selectedCategory]);
 
   useEffect(() => {
     if (initialRound) setSelectedRoundType(initialRound);
@@ -71,9 +95,28 @@ export default function PrintRoundReportModal({
     return findCategoryConfig(selectedCategory, event.settings?.categoryConfigs);
   }, [event.settings, selectedCategory]);
 
-  const archersInCategory = useMemo(() => {
+  const manualArchersInCategory = useMemo(() => {
     return (event.archers || []).filter(a => a.category === selectedCategory);
   }, [event.archers, selectedCategory]);
+
+  const isAutoTeam =
+    manualArchersInCategory.length === 0 &&
+    isTeamCategory(String(selectedCategory), config) &&
+    (config?.waTeamSource === 'AUTO_CLUB' || config?.waTeamSource === 'AUTO_REGION');
+
+  const autoTeamsInCategory = useMemo(() => {
+    if (!isAutoTeam) return [];
+    return buildAutoTeamsFromQualification(
+      String(selectedCategory),
+      config,
+      event.archers || [],
+      event.scores || []
+    );
+  }, [isAutoTeam, selectedCategory, config, event.archers, event.scores]);
+
+  const archersInCategory = useMemo(() => {
+    return isAutoTeam ? autoTeamsInCategory : manualArchersInCategory;
+  }, [isAutoTeam, autoTeamsInCategory, manualArchersInCategory]);
 
   const matchesInCategory = useMemo(() => {
     return (event.matches?.[selectedCategory] || []);
@@ -103,66 +146,35 @@ export default function PrintRoundReportModal({
     const scoresList = event.scores || [];
     const baseSession = 'QUAL';
 
-    const list = archersInCategory.map(archer => {
-      const archerScores = scoresList.filter(s => s.archerId === archer.id && s.sessionId === baseSession && !s.isDeleted);
-      const total = archerScores.reduce((acc, curr) => acc + curr.total, 0);
+    const list = isAutoTeam
+      ? autoTeamsInCategory
+      : manualArchersInCategory
+          .map(archer => {
+            const archerScores = scoresList.filter(s => s.archerId === archer.id && s.sessionId === baseSession && !s.isDeleted);
+            const total = archerScores.reduce((acc, curr) => acc + curr.total, 0);
 
-      const manualSixes = archerScores.reduce((acc, curr) => acc + (curr.count6 || 0), 0);
-      const manualFives = archerScores.reduce((acc, curr) => acc + (curr.count5 || 0), 0);
+            const manualSixes = archerScores.reduce((acc, curr) => acc + (curr.count6 || 0), 0);
+            const manualFives = archerScores.reduce((acc, curr) => acc + (curr.count5 || 0), 0);
 
-      const allArrows = archerScores.flatMap(s => s.arrows || []).filter(v => v !== undefined && v !== -1);
-      let arrowSixes = 0;
-      let arrowFives = 0;
+            const allArrows = archerScores.flatMap(s => s.arrows || []).filter(v => v !== undefined && v !== -1);
+            const { arrowSixes, arrowFives } = computeArrowHighCounts(allArrows, config);
 
-      const h1 = config?.highestScore1;
-      const h2 = config?.highestScore2;
+            const hasManual = allArrows.length === 0 && archerScores.some(s => s.count6 !== undefined && s.count6 !== 0);
+            const sixes = hasManual ? manualSixes : (allArrows.length > 0 ? arrowSixes : manualSixes);
+            const fives = hasManual ? manualFives : (allArrows.length > 0 ? arrowFives : manualFives);
 
-      if (h1 || h2) {
-        arrowSixes = allArrows.filter(v => {
-          if (h1 === '10+X') return v === 10 || v === 'X';
-          if (h1 === 'X') return v === 'X';
-          const num = parseInt(h1 || '');
-          return !isNaN(num) ? v === num : false;
-        }).length;
-
-        arrowFives = allArrows.filter(v => {
-          if (h2 === 'X') return v === 'X';
-          const num = parseInt(h2 || '');
-          return !isNaN(num) ? v === num : false;
-        }).length;
-      } else if (isSmallTarget) {
-        arrowSixes = allArrows.filter(v => v === 2).length;
-        arrowFives = allArrows.filter(v => v === 1).length;
-      } else if (isSixRing) {
-        arrowSixes = allArrows.filter(v => v === 6).length;
-        arrowFives = allArrows.filter(v => v === 5).length;
-      } else if (isFiveRing) {
-        arrowSixes = allArrows.filter(v => v === 5).length;
-        arrowFives = allArrows.filter(v => v === 4).length;
-      } else if (config?.targetType === TargetType.FACE_MEGA_MENDUNG) {
-        arrowSixes = allArrows.filter(v => v === 10).length;
-        arrowFives = allArrows.filter(v => v === 9).length;
-      } else {
-        arrowSixes = allArrows.filter(v => v === 'X' || v === 10).length;
-        arrowFives = allArrows.filter(v => v === 9).length;
-      }
-
-      const hasManual = archerScores.some(s => s.count6 !== undefined && s.count6 !== 0);
-      const sixes = hasManual ? manualSixes : arrowSixes;
-      const fives = hasManual ? manualFives : arrowFives;
-
-      return {
-        ...archer,
-        total,
-        sixes,
-        fives
-      };
-    })
-    .sort((a, b) => {
-      if (b.total !== a.total) return b.total - a.total;
-      if (b.sixes !== a.sixes) return b.sixes - a.sixes;
-      return b.fives - a.fives;
-    });
+            return {
+              ...archer,
+              total,
+              sixes,
+              fives
+            };
+          })
+          .sort((a, b) => {
+            if (b.total !== a.total) return b.total - a.total;
+            if (b.sixes !== a.sixes) return b.sixes - a.sixes;
+            return b.fives - a.fives;
+          });
 
     return list.map((item, idx, arr) => {
       const isTie = arr.some((other, oIdx) => 
@@ -186,7 +198,7 @@ export default function PrintRoundReportModal({
         isQualified: idx < qualifiedCutoff
       };
     });
-  }, [archersInCategory, event.scores, isSmallTarget, isSixRing, isFiveRing, qualifiedCutoff]);
+  }, [isAutoTeam, autoTeamsInCategory, manualArchersInCategory, event.scores, config, qualifiedCutoff]);
 
   const getArcherById = (id?: string) => {
     if (!id) return null;
@@ -316,7 +328,7 @@ export default function PrintRoundReportModal({
     let headers: string[] = [];
     let rows: (string | number)[][] = [];
     const tournamentName = event.settings?.tournamentName || 'TURNAMEN PANAHAN RESMI';
-    const categoryName = CATEGORY_LABELS[selectedCategory] || selectedCategory;
+    const categoryName = getCategoryDisplayName(selectedCategory, event.settings?.categoryConfigs);
     const location = event.settings?.location || '-';
     const eventDate = event.settings?.eventDate 
       ? new Date(event.settings.eventDate).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
@@ -480,7 +492,7 @@ export default function PrintRoundReportModal({
   // Copy WhatsApp Summary
   const handleCopySummary = () => {
     const tournamentName = event.settings?.tournamentName || 'Turnamen Panahan';
-    const categoryName = CATEGORY_LABELS[selectedCategory] || selectedCategory;
+    const categoryName = getCategoryDisplayName(selectedCategory, event.settings?.categoryConfigs);
     const dateStr = event.settings?.eventDate || new Date().toLocaleDateString('id-ID');
 
     let text = `🏹 *DOKUMEN RESMI HASIL PENYARINGAN & SKOR*\n`;
@@ -537,7 +549,7 @@ export default function PrintRoundReportModal({
   // Printable Sheet Component
   const renderPrintableDocument = () => {
     const tournamentName = event.settings?.tournamentName || 'TURNAMEN PANAHAN RESMI';
-    const categoryLabel = CATEGORY_LABELS[selectedCategory] || selectedCategory;
+    const categoryLabel = getCategoryDisplayName(selectedCategory, event.settings?.categoryConfigs);
     const dateFormatted = event.settings?.eventDate 
       ? new Date(event.settings.eventDate).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
       : new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -1235,16 +1247,14 @@ export default function PrintRoundReportModal({
                 </label>
                 <select
                   value={selectedCategory}
-                  onChange={(e) => setSelectedCategory(e.target.value as CategoryType)}
+                  onChange={(e) => setSelectedCategory(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-black text-slate-900 outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 shadow-xs"
                 >
-                  {(Object.keys(CategoryType) as CategoryType[])
-                    .filter(c => c !== CategoryType.OFFICIAL)
-                    .map(cat => (
-                      <option key={cat} value={cat}>
-                        {CATEGORY_LABELS[cat] || cat}
-                      </option>
-                    ))}
+                  {eventCategories.map(cat => (
+                    <option key={cat} value={cat}>
+                      {getCategoryDisplayName(cat, event.settings?.categoryConfigs)}
+                    </option>
+                  ))}
                 </select>
               </div>
 

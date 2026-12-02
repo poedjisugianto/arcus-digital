@@ -6,7 +6,7 @@ import {
   QrCode, Barcode as BarcodeIcon
 } from 'lucide-react';
 import { ArcheryEvent, CategoryType, Archer, TargetType, CategoryConfig } from '../types';
-import { CATEGORY_LABELS, TARGET_LABELS, getCategoryDisplayName } from '../constants';
+import { CATEGORY_LABELS, TARGET_LABELS, getCategoryDisplayName, sortCategoriesByAge } from '../constants';
 import { resolveGoogleDriveUrl } from '../lib/photoService';
 import { findCategoryConfig } from '../lib/firestoreUtils';
 import ArcusLogo from './ArcusLogo';
@@ -171,7 +171,7 @@ export const PrintScoreSheetsModal: React.FC<Props> = ({
         }
       });
     }
-    return Array.from(set);
+    return sortCategoriesByAge(Array.from(set), event.settings?.categoryConfigs);
   }, [event.archers, event.settings?.categoryConfigs]);
 
   // Sheets to render with per-category ends, arrows, and targetType

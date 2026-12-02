@@ -1,11 +1,36 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Trophy, Clock, X, Swords, Medal, LayoutList, Target, ChevronRight, ChevronDown, ListFilter, Info, Activity, Monitor, Search, Check, Maximize2, Pause, Play, ChevronLeft, Youtube, Heart, AlertTriangle, Award, Sparkles, ArrowUp } from 'lucide-react';
 import { ArcheryEvent, CategoryType, Match, TargetType, Sponsorship } from '../types';
-import { CATEGORY_LABELS, getCategoryDisplayName } from '../constants';
+import { CATEGORY_LABELS, getCategoryDisplayName, sortCategoriesByAge } from '../constants';
 import ArcusLogo from './ArcusLogo';
 import { motion, AnimatePresence } from 'motion/react';
 import { resolveGoogleDriveUrl } from '../lib/photoService';
-import { buildRankedArchersForElimination } from '../lib/bracketSeeding';
+import {
+  buildAutoTeamsFromQualification,
+  buildRankedArchersForElimination,
+  computeArrowHighCounts,
+  getCategoryScoringStages,
+  getNormalizedScoreSession,
+  getSeedPairsForSize
+} from '../lib/bracketSeeding';
+import {
+  getSetSystemTargetPoints,
+  isModernWACategory,
+  isTeamCategory
+} from '../lib/worldArcheryPresets';
+import { findCategoryConfig } from '../lib/firestoreUtils';
+import { useTranslation } from '../lib/i18n';
+
+const getElimRoundMeta = (roundNum: number) => {
+  if (roundNum === 1) return { short: 'JUARA 3', full: 'PEREBUTAN JUARA 3', pill: 'Juara 3' };
+  if (roundNum === 2) return { short: 'FINAL', full: 'FINAL (JUARA 1 & 2)', pill: 'Final' };
+  if (roundNum === 4) return { short: '4 BESAR', full: '4 BESAR (SEMIFINAL)', pill: '4 Besar' };
+  if (roundNum === 8) return { short: '8 BESAR', full: '8 BESAR (PEREMPAT FINAL)', pill: '8 Besar' };
+  if (roundNum === 16) return { short: '16 BESAR', full: '16 BESAR (1/8 FINAL)', pill: '16 Besar' };
+  if (roundNum === 32) return { short: '32 BESAR', full: '32 BESAR (1/16 FINAL)', pill: '32 Besar' };
+  if (roundNum === 64) return { short: '64 BESAR', full: '64 BESAR (1/32 FINAL)', pill: '64 Besar' };
+  return { short: `${roundNum} BESAR`, full: `${roundNum} BESAR (1/${roundNum / 2} FINAL)`, pill: `${roundNum} Besar` };
+};
 
 interface Props {
   state: ArcheryEvent;
@@ -206,17 +231,41 @@ const TVVideoSponsor = ({ sponsorships }: { sponsorships?: Sponsorship[] }) => {
 };
 
 const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, startInTVMode = false }) => {
+  const { t, lang } = useTranslation();
   const settings: any = state?.settings || {};
   const [activeTab, setActiveTab] = useState<'KUALIFIKASI' | 'ELIMINASI'>('KUALIFIKASI');
-  const [filterCategory, setFilterCategory] = useState<CategoryType | string>(CategoryType.ADULT_PUTRA);
   const eventCategories = useMemo(() => {
     if (settings.categoryConfigs && Object.keys(settings.categoryConfigs).length > 0) {
-      return Object.keys(settings.categoryConfigs).filter((c: string) => c !== CategoryType.OFFICIAL);
+      return sortCategoriesByAge(
+        Object.keys(settings.categoryConfigs).filter((c: string) => c !== CategoryType.OFFICIAL),
+        settings.categoryConfigs
+      );
     }
-    return (Object.keys(CategoryType) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL);
+    return sortCategoriesByAge(
+      (Object.keys(CategoryType) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL),
+      settings.categoryConfigs
+    );
   }, [settings.categoryConfigs]);
+  const [filterCategory, setFilterCategory] = useState<CategoryType | string>(() => {
+    if (settings.categoryConfigs && Object.keys(settings.categoryConfigs).length > 0) {
+      const cats = sortCategoriesByAge(
+        Object.keys(settings.categoryConfigs).filter((c: string) => c !== CategoryType.OFFICIAL),
+        settings.categoryConfigs
+      );
+      if (cats.length > 0) return cats[0];
+    }
+    return CategoryType.U9_PUTRA;
+  });
+
+  useEffect(() => {
+    if (eventCategories.length > 0 && !eventCategories.includes(filterCategory as any)) {
+      setFilterCategory(eventCategories[0]);
+    }
+  }, [eventCategories, filterCategory]);
+
   const [searchTerm, setSearchTerm] = useState('');
   const [activeSession, setActiveSession] = useState<string>('QUAL');
+  const [activeElimStageFilter, setActiveElimStageFilter] = useState<string>('BRACKET_ALL');
   const [isTVMode, setIsTVMode] = useState(startInTVMode);
   const [isPaused, setIsPaused] = useState(false);
   const [elimDisplayMode, setElimDisplayMode] = useState<'CARDS' | 'BRACKET'>('BRACKET');
@@ -244,8 +293,39 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
     setShowQualifiedOnly(false);
   }, [filterCategory, activeSession]);
 
-  const config = (settings.categoryConfigs || {})[filterCategory];
+  const config = useMemo(
+    () => findCategoryConfig(filterCategory, settings.categoryConfigs),
+    [filterCategory, settings.categoryConfigs]
+  );
   const archersList = state?.archers || [];
+  const isModernCategory = isModernWACategory(String(filterCategory), config, settings?.archeryType);
+  const isSetSystem = config?.scoringSystem === 'SET_SYSTEM';
+  const setTargetPoints = getSetSystemTargetPoints(String(filterCategory), config);
+
+  const manualCategoryArchers = useMemo(
+    () => archersList.filter(a => a.category === filterCategory),
+    [archersList, filterCategory]
+  );
+
+  const isAutoTeamCategory =
+    manualCategoryArchers.length === 0 &&
+    isTeamCategory(String(filterCategory), config) &&
+    (config?.waTeamSource === 'AUTO_CLUB' || config?.waTeamSource === 'AUTO_REGION');
+
+  const autoTeamEntries = useMemo(() => {
+    if (!isAutoTeamCategory) return [];
+    return buildAutoTeamsFromQualification(
+      String(filterCategory),
+      config,
+      archersList,
+      state?.scores || []
+    );
+  }, [isAutoTeamCategory, filterCategory, config, archersList, state?.scores]);
+
+  const effectiveCategoryArchers = useMemo(
+    () => (isAutoTeamCategory ? autoTeamEntries : manualCategoryArchers),
+    [isAutoTeamCategory, autoTeamEntries, manualCategoryArchers]
+  );
 
   // TV Mode Auto-Rotation
   useEffect(() => {
@@ -317,73 +397,246 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
     }
   };
 
-  const availableSessions = useMemo(() => {
-    const sessions = ['QUAL'];
-    if (config?.eliminationStages) {
-      config.eliminationStages.forEach(size => {
-        sessions.push(`ELIM_${size}`);
-      });
+  const availableStages = useMemo(() => getCategoryScoringStages(config), [config]);
+  const availableSessions = useMemo(() => availableStages.map(st => st.sessionId), [availableStages]);
+
+  useEffect(() => {
+    if (!availableSessions.includes(activeSession)) {
+      setActiveSession('QUAL');
     }
-    return sessions;
-  }, [config]);
+  }, [availableSessions, activeSession]);
 
   const isSmallTarget = config?.targetType === TargetType.PUTA || config?.targetType === TargetType.TRADITIONAL_PUTA;
   const isSixRing = config?.targetType === TargetType.TRADITIONAL_6_RING;
   const isFiveRing = config?.targetType === TargetType.FACE_5_RING;
-  const labelSix = isSmallTarget ? '2s' : (isFiveRing ? '5s' : (isSixRing ? '6s' : '10s/X'));
-  const labelFive = isSmallTarget ? '1s' : (isFiveRing ? '4s' : (isSixRing ? '5s' : '9s'));
+  const labelSix = config?.highestScore1 || (isSmallTarget ? '2s' : (isFiveRing ? '5s' : (isSixRing ? '6s' : '10s/X')));
+  const labelFive = config?.highestScore2 || (isSmallTarget ? '1s' : (isFiveRing ? '4s' : (isSixRing ? '5s' : '9s')));
 
-  const matches = useMemo(() => {
+  const matches: Match[] = useMemo(() => {
     return (state?.matches as any)?.[filterCategory] || [];
   }, [state?.matches, filterCategory]);
 
+  const configuredElimStages = useMemo(() => {
+    return Array.from(
+      new Set(
+        (config?.eliminationStages || [])
+          .map((s: any) => parseInt(String(s), 10))
+          .filter((s: number) => !isNaN(s) && s > 0)
+      )
+    ).sort((a, b) => b - a);
+  }, [config?.eliminationStages]);
+
+  const configuredH2hSize = useMemo(() => {
+    const val = Number(config?.h2hStartSize || 0);
+    return val >= 2 ? val : 0;
+  }, [config?.h2hStartSize]);
+
   const scoredEliminationSeeds = useMemo(() => {
-    const archersInCat = archersList.filter(a => a.category === filterCategory);
-    return buildRankedArchersForElimination(archersInCat, state?.scores || [], config).filter(a => (a.total || 0) > 0);
-  }, [archersList, state?.scores, filterCategory, config]);
+    if (isAutoTeamCategory) {
+      return autoTeamEntries.filter(a => (a.total || 0) > 0);
+    }
+    return buildRankedArchersForElimination(manualCategoryArchers, state?.scores || [], config).filter(a => (a.total || 0) > 0);
+  }, [isAutoTeamCategory, autoTeamEntries, manualCategoryArchers, state?.scores, config]);
+
+  const hasSavedMatches = matches.length > 0;
+  const maxSavedMatchRound = useMemo(() => {
+    if (matches.length === 0) return 0;
+    return Math.max(...matches.map(m => parseInt(m.round, 10) || 0));
+  }, [matches]);
+
+  const effectiveH2hSize = useMemo(() => {
+    if (configuredH2hSize > 0) return configuredH2hSize;
+    return maxSavedMatchRound >= 2 ? maxSavedMatchRound : 0;
+  }, [configuredH2hSize, maxSavedMatchRound]);
+
+  const isPreviewBracket = !hasSavedMatches && effectiveH2hSize > 0;
+
+  // Bangun seluruh babak eliminasi H2H sesuai pengaturan panitia (64 -> 32 -> 16 -> 8 -> 4 -> Final -> Juara 3)
+  const effectiveMatches: Match[] = useMemo(() => {
+    if (effectiveH2hSize < 2) return matches;
+
+    let savedPairingSystem: 'WORLD_ARCHERY' | 'TOP4_1V2_3V4' = 'WORLD_ARCHERY';
+    const savedTopRound = matches.filter(m => parseInt(m.round, 10) === effectiveH2hSize);
+    if (
+      effectiveH2hSize === 4 &&
+      savedTopRound.some(m => m.pairingSystem === 'TOP4_1V2_3V4' || (m.matchNo === 1 && m.seedRankA === 1 && m.seedRankB === 2))
+    ) {
+      savedPairingSystem = 'TOP4_1V2_3V4';
+    } else if (effectiveH2hSize === 4 && state?.id) {
+      try {
+        if (localStorage.getItem(`elim_pairing_${state.id}_${filterCategory}`) === 'TOP4_1V2_3V4') {
+          savedPairingSystem = 'TOP4_1V2_3V4';
+        }
+      } catch {}
+    }
+
+    const numEnds = config?.matchEnds || 5;
+    const savedMap = new Map<string, Match>();
+    matches.forEach(m => {
+      savedMap.set(`${parseInt(m.round, 10)}_${m.matchNo || 1}`, m);
+    });
+
+    const firstRoundPairs = getSeedPairsForSize(effectiveH2hSize, savedPairingSystem);
+    const built: Match[] = [];
+    let roundSize = effectiveH2hSize;
+
+    while (roundSize >= 2) {
+      const count = Math.max(1, roundSize / 2);
+      for (let i = 1; i <= count; i++) {
+        const existing = savedMap.get(`${roundSize}_${i}`);
+        if (existing) {
+          built.push(existing);
+        } else {
+          const isFirstRound = roundSize === effectiveH2hSize;
+          const pair = isFirstRound ? firstRoundPairs[i - 1] : undefined;
+          const seedA = pair?.[0];
+          const seedB = pair?.[1];
+          built.push({
+            id: `preview-${filterCategory}-${roundSize}-${i}`,
+            category: String(filterCategory),
+            round: String(roundSize),
+            matchNo: i,
+            archerAId: seedA ? scoredEliminationSeeds[seedA - 1]?.id : undefined,
+            archerBId: seedB ? scoredEliminationSeeds[seedB - 1]?.id : undefined,
+            seedRankA: seedA,
+            seedRankB: seedB,
+            pairingSystem: isFirstRound ? savedPairingSystem : undefined,
+            scoreA: 0,
+            scoreB: 0,
+            endsA: Array(numEnds).fill(0),
+            endsB: Array(numEnds).fill(0),
+            status: 'PENDING',
+            isShootOff: false
+          });
+        }
+      }
+      roundSize /= 2;
+    }
+
+    // Tambahkan perebutan Juara 3 jika bagan dimulai minimal 4 Besar
+    if (effectiveH2hSize >= 4) {
+      const existingBronze = savedMap.get('1_1');
+      if (existingBronze) {
+        built.push(existingBronze);
+      } else {
+        built.push({
+          id: `preview-${filterCategory}-1-1`,
+          category: String(filterCategory),
+          round: '1',
+          matchNo: 1,
+          scoreA: 0,
+          scoreB: 0,
+          endsA: Array(numEnds).fill(0),
+          endsB: Array(numEnds).fill(0),
+          status: 'PENDING',
+          isShootOff: false
+        });
+      }
+    }
+
+    return built;
+  }, [effectiveH2hSize, matches, filterCategory, state?.id, config?.matchEnds, scoredEliminationSeeds]);
+
+  useEffect(() => {
+    if (effectiveH2hSize > 0) {
+      setActiveElimStageFilter('BRACKET_ALL');
+    } else if (configuredElimStages.length > 0) {
+      setActiveElimStageFilter(`ELIM_${configuredElimStages[0]}`);
+    } else {
+      setActiveElimStageFilter('BRACKET_ALL');
+    }
+  }, [filterCategory, effectiveH2hSize, configuredElimStages]);
 
   const resolveBracketArcher = (explicitId?: string, seedRank?: number, match?: Match) => {
-    if (explicitId) return archersList.find(a => a.id === explicitId);
+    if (explicitId) {
+      return effectiveCategoryArchers.find(a => a.id === explicitId) || archersList.find(a => a.id === explicitId);
+    }
     if (seedRank && match && !match.winnerId && match.scoreA === 0 && match.scoreB === 0 && !match.isShootOff) {
       return scoredEliminationSeeds[seedRank - 1];
     }
     return undefined;
   };
 
+  const getSlotPlaceholder = (match: Match, side: 'A' | 'B') => {
+    const roundNum = parseInt(match.round, 10) || 0;
+    const matchNo = match.matchNo || 1;
+    const seedRank = side === 'A' ? match.seedRankA : match.seedRankB;
+    if (seedRank) {
+      return {
+        title: `Slot Peringkat #${seedRank}`,
+        sub: `Menunggu peringkat #${seedRank}`
+      };
+    }
+    if (roundNum === 1) {
+      return {
+        title: side === 'A' ? 'Kalah Semifinal 1' : 'Kalah Semifinal 2',
+        sub: 'Menunggu hasil 4 Besar'
+      };
+    }
+    if (effectiveH2hSize > 0 && roundNum < effectiveH2hSize) {
+      const prevRound = roundNum * 2;
+      const prevMeta = getElimRoundMeta(prevRound);
+      const sourceMatchNo = side === 'A' ? (matchNo * 2 - 1) : (matchNo * 2);
+      return {
+        title: `Pemenang ${prevMeta.pill} #${sourceMatchNo}`,
+        sub: `Lolos dari ${prevMeta.short}`
+      };
+    }
+    return {
+      title: 'BYE / Kosong',
+      sub: '-'
+    };
+  };
+
   const roundsData = useMemo(() => {
     const rounds: Record<string, Match[]> = {};
-    matches.forEach((m: Match) => {
+    effectiveMatches.forEach((m: Match) => {
       if (!rounds[m.round]) rounds[m.round] = [];
       rounds[m.round].push(m);
     });
-    
-    const sortedRounds = Object.keys(rounds).sort((a, b) => parseInt(b) - parseInt(a));
-    const data = sortedRounds.filter(r => parseInt(r) > 1).map(r => {
-      const roundNum = parseInt(r);
-      return {
-        label: roundNum === 2 ? 'FINAL' : roundNum === 4 ? 'SEMI FINAL (4 BESAR)' : roundNum === 8 ? 'QUARTER FINAL (8 BESAR)' : roundNum === 16 ? '1/8 FINAL (16 BESAR)' : roundNum === 32 ? '1/16 FINAL (32 BESAR)' : roundNum === 64 ? '1/32 FINAL (64 BESAR)' : `1/${roundNum/2} FINAL`,
-        round: roundNum,
-        matches: rounds[r].sort((a, b) => (a.matchNo || 0) - (b.matchNo || 0))
-      };
-    });
 
-    if (rounds["1"]) {
-      data.push({ label: 'PEREBUTAN JUARA 3 / PENENTUAN JUARA', round: 1, matches: rounds["1"] });
+    const sortedRounds = Object.keys(rounds).sort((a, b) => parseInt(b, 10) - parseInt(a, 10));
+    const data = sortedRounds
+      .filter(r => parseInt(r, 10) > 1)
+      .map(r => {
+        const roundNum = parseInt(r, 10);
+        const meta = getElimRoundMeta(roundNum);
+        return {
+          label: meta.full,
+          shortLabel: meta.short,
+          pillLabel: meta.pill,
+          round: roundNum,
+          matches: rounds[r].sort((a, b) => (a.matchNo || 0) - (b.matchNo || 0))
+        };
+      });
+
+    if (rounds['1']) {
+      const bronzeMeta = getElimRoundMeta(1);
+      data.push({
+        label: bronzeMeta.full,
+        shortLabel: bronzeMeta.short,
+        pillLabel: bronzeMeta.pill,
+        round: 1,
+        matches: rounds['1'].sort((a, b) => (a.matchNo || 0) - (b.matchNo || 0))
+      });
     }
     return data;
-  }, [matches]);
+  }, [effectiveMatches]);
 
-  const currentCutoffInfo = useMemo(() => {
-    const rawStages = config?.eliminationStages && config.eliminationStages.length > 0
-      ? [...config.eliminationStages].map((s: any) => parseInt(s)).filter((s: number) => !isNaN(s) && s > 0).sort((a: number, b: number) => b - a)
-      : [];
-    const h2h = config?.h2hStartSize || (matches.length > 0 ? Math.max(...matches.map((m: Match) => parseInt(m.round))) : 0);
+  const visibleRoundsData = useMemo(() => {
+    if (activeElimStageFilter.startsWith('ROUND_')) {
+      const targetRound = parseInt(activeElimStageFilter.replace('ROUND_', ''), 10);
+      return roundsData.filter(r => r.round === targetRound);
+    }
+    return roundsData;
+  }, [roundsData, activeElimStageFilter]);
 
-    // KUALIFIKASI:
-    if (activeSession === 'QUAL') {
-      // Jika ada tahapan penyaringan bertahap (contoh [32, 16]), tahap pertama adalah 32 Besar
-      if (rawStages.length > 0) {
-        const firstStage = rawStages[0];
+  const getCutoffInfoForSession = (sessionId: string) => {
+    const h2h = effectiveH2hSize;
+
+    if (sessionId === 'QUAL') {
+      if (configuredElimStages.length > 0) {
+        const firstStage = configuredElimStages[0];
         return {
           size: firstStage,
           label: `${firstStage} BESAR`,
@@ -391,7 +644,6 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
           subLabel: `Lolos ke Babak Penyaringan ${firstStage} Besar`
         };
       }
-      // Jika langsung ke aduan (H2H)
       if (h2h > 0) {
         return {
           size: h2h,
@@ -403,14 +655,12 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
       return { size: 0, label: '', fullLabel: '', subLabel: '' };
     }
 
-    // BABAK PENYARINGAN BERTINGKAT (ELIM_32, ELIM_16, dst):
-    if (activeSession.startsWith('ELIM_')) {
-      const currentStageSize = parseInt(activeSession.replace('ELIM_', ''));
-      const stageIndex = rawStages.indexOf(currentStageSize);
-      
-      // Jika masih ada babak penyaringan berikutnya (contoh dari 32 lanjut ke 16)
-      if (stageIndex !== -1 && stageIndex < rawStages.length - 1) {
-        const nextStage = rawStages[stageIndex + 1];
+    if (sessionId.startsWith('ELIM_')) {
+      const currentStageSize = parseInt(sessionId.replace('ELIM_', ''), 10);
+      const stageIndex = configuredElimStages.indexOf(currentStageSize);
+
+      if (stageIndex !== -1 && stageIndex < configuredElimStages.length - 1) {
+        const nextStage = configuredElimStages[stageIndex + 1];
         return {
           size: nextStage,
           label: `${nextStage} BESAR`,
@@ -418,8 +668,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
           subLabel: `Lolos ke Babak Penyaringan ${nextStage} Besar`
         };
       }
-      
-      // Jika sudah di babak penyaringan terkecil, tahap berikutnya adalah babak Aduan (H2H)
+
       if (h2h > 0) {
         return {
           size: h2h,
@@ -436,64 +685,70 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
       fullLabel: h2h > 0 ? `BATAS LOLOS BABAK ADUAN (${h2h} BESAR)` : '',
       subLabel: ''
     };
-  }, [config, activeSession, matches]);
+  };
+
+  const currentCutoffInfo = useMemo(
+    () => getCutoffInfoForSession(activeSession),
+    [activeSession, configuredElimStages, effectiveH2hSize]
+  );
 
   const eliminationSize = currentCutoffInfo.size;
 
-  const leaderBoard = useMemo(() => {
-    const archersList = state.archers || [];
+  const buildLeaderboardForSession = (sessionKey: string) => {
+    const normSession = getNormalizedScoreSession(sessionKey);
+    const stageMeta = availableStages.find(st => st.sessionId === normSession);
+    const totalEnds = stageMeta?.ends ?? (normSession.startsWith('ELIM_') ? (config?.eliminationEnds || 2) : (config?.ends || 0));
     const scoresList = state.scores || [];
-    const data = archersList
-      .filter(a => a.category === filterCategory)
-      .map(archer => {
-        const scores = scoresList.filter(s => s.archerId === archer.id && s.sessionId === activeSession && !s.isDeleted);
-        const total = scores.reduce((acc, curr) => acc + curr.total, 0);
-        
-        const manualSixes = scores.reduce((acc, curr) => acc + (curr.count6 || 0), 0);
-        const manualFives = scores.reduce((acc, curr) => acc + (curr.count5 || 0), 0);
-        
-        const allArrows = scores.flatMap(s => s.arrows || []).filter(v => v !== -1);
-        let arrowSixes = 0;
-        let arrowFives = 0;
-        if (isSmallTarget) {
-          arrowSixes = allArrows.filter(v => v === 2).length;
-          arrowFives = allArrows.filter(v => v === 1).length;
-        } else if (isSixRing) {
-          arrowSixes = allArrows.filter(v => v === 6).length;
-          arrowFives = allArrows.filter(v => v === 5).length;
-        } else if (isFiveRing) {
-          arrowSixes = allArrows.filter(v => v === 5).length;
-          arrowFives = allArrows.filter(v => v === 4).length;
-        } else {
-          arrowSixes = allArrows.filter(v => v === 'X' || v === 10 || v === 6).length;
-          arrowFives = allArrows.filter(v => v === 9 || v === 5).length;
-        }
-        
-        const hasManual = scores.some(s => s.count6 !== undefined);
-        const sixes = hasManual ? manualSixes : arrowSixes;
-        const fives = hasManual ? manualFives : arrowFives;
-        
-        // Map scores for each end
-        const endScores = Array.from({ length: config?.ends || 0 }).map((_, i) => {
-          const s = scores.find(sc => sc.endIndex === i && sc.sessionId === activeSession);
-          return s ? s.total : null;
-        });
-        
-        return { ...archer, total, sixes, fives, endScores };
-      })
-      .filter(a => activeSession === 'QUAL' || a.total > 0)
-      .sort((a, b) => {
-        if (b.total !== a.total) return b.total - a.total;
-        if (b.sixes !== a.sixes) return b.sixes - a.sixes;
-        return b.fives - a.fives;
-      });
+
+    const data = isAutoTeamCategory && normSession === 'QUAL'
+      ? autoTeamEntries.map(team => ({ ...team, endScores: [] as (number | null)[] }))
+      : manualCategoryArchers
+          .map(archer => {
+            const latestByEnd = new Map<number, any>();
+            scoresList.forEach(s => {
+              if (!s || s.isDeleted) return;
+              if (String(s.archerId) !== String(archer.id)) return;
+              if (getNormalizedScoreSession(s.sessionId) !== normSession) return;
+              const endIdx = Number(s.endIndex ?? 0);
+              const existing = latestByEnd.get(endIdx);
+              if (!existing || (s.lastUpdated || 0) >= (existing.lastUpdated || 0)) {
+                latestByEnd.set(endIdx, s);
+              }
+            });
+
+            const scores = Array.from(latestByEnd.values());
+            const total = scores.reduce((acc, curr) => acc + (curr.total || 0), 0);
+
+            const manualSixes = scores.reduce((acc, curr) => acc + (curr.count6 || 0), 0);
+            const manualFives = scores.reduce((acc, curr) => acc + (curr.count5 || 0), 0);
+
+            const allArrows = scores.flatMap(s => s.arrows || []).filter(v => v !== undefined && v !== -1);
+            const { arrowSixes, arrowFives } = computeArrowHighCounts(allArrows, config);
+
+            const hasManualOnly = allArrows.length === 0 && scores.some(s => s.count6 !== undefined && s.count6 !== 0);
+            const sixes = hasManualOnly ? manualSixes : (allArrows.length > 0 ? arrowSixes : manualSixes);
+            const fives = hasManualOnly ? manualFives : (allArrows.length > 0 ? arrowFives : manualFives);
+
+            const endScores = Array.from({ length: totalEnds }).map((_, i) => {
+              const s = latestByEnd.get(i);
+              return s ? s.total : null;
+            });
+
+            return { ...archer, total, sixes, fives, endScores };
+          })
+          .filter(a => normSession === 'QUAL' || a.total > 0)
+          .sort((a, b) => {
+            if (b.total !== a.total) return b.total - a.total;
+            if (b.sixes !== a.sixes) return b.sixes - a.sixes;
+            return b.fives - a.fives;
+          });
 
     return data.map((item, idx, arr) => {
-      const isTie = arr.some((other, oIdx) => 
+      const isTie = arr.some((other, oIdx) =>
         oIdx !== idx && other.total === item.total && other.sixes === item.sixes && other.fives === item.fives
       );
-      
-      let tieLabel = "";
+
+      let tieLabel = '';
       let displayRank = idx + 1;
 
       if (isTie) {
@@ -503,10 +758,25 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
         tieLabel = String.fromCharCode(65 + posInTie);
         displayRank = firstInTie + 1;
       }
-      
+
       return { ...item, tieLabel, displayRank, labelSix, labelFive };
     });
-  }, [state, filterCategory, activeSession, config, isSmallTarget, labelSix, labelFive]);
+  };
+
+  const leaderBoard = useMemo(
+    () => buildLeaderboardForSession(activeSession),
+    [state, effectiveCategoryArchers, manualCategoryArchers, autoTeamEntries, isAutoTeamCategory, filterCategory, activeSession, availableStages, config, labelSix, labelFive]
+  );
+
+  const activeElimScoringStageId = activeElimStageFilter.startsWith('ELIM_') ? activeElimStageFilter : null;
+  const activeElimScoringBoard = useMemo(() => {
+    if (!activeElimScoringStageId) return [];
+    return buildLeaderboardForSession(activeElimScoringStageId);
+  }, [activeElimScoringStageId, state, effectiveCategoryArchers, manualCategoryArchers, autoTeamEntries, isAutoTeamCategory, filterCategory, availableStages, config, labelSix, labelFive]);
+  const activeElimScoringCutoff = useMemo(
+    () => (activeElimScoringStageId ? getCutoffInfoForSession(activeElimScoringStageId) : { size: 0, label: '', fullLabel: '', subLabel: '' }),
+    [activeElimScoringStageId, configuredElimStages, effectiveH2hSize]
+  );
 
   const filteredLeaderBoard = useMemo(() => {
     if (!searchTerm) return leaderBoard;
@@ -556,7 +826,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                 </h1>
                 <p className="text-[9px] font-black text-emerald-500 uppercase tracking-[0.3em] mt-1 flex items-center gap-2">
                   <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
-                  REALTIME UPDATING • {getCategoryDisplayName(filterCategory, settings.categoryConfigs)}
+                  REALTIME UPDATING • {getCategoryDisplayName(filterCategory, settings.categoryConfigs, lang)}
                 </p>
               </div>
             </div>
@@ -570,7 +840,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                 className="flex items-center gap-3 px-6 py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all active:scale-95 bg-white text-slate-900 hover:bg-slate-100"
               >
                 <Monitor className="w-4 h-4" />
-                <span>Close TV Mode</span>
+                <span>{t('live.closeTv')}</span>
               </button>
               <button 
                 onClick={() => setIsPaused(!isPaused)}
@@ -596,7 +866,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                   </h1>
                   <p className="text-[9px] sm:text-[10px] font-black text-amber-600 uppercase tracking-[0.2em] flex items-center gap-1.5 mt-0.5">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    REAL-TIME MONITOR
+                    {t('live.realtimeMonitor')} • {settings.archeryType === 'MODERN_WA' ? 'MODERN ARCHERY (WA)' : 'TRADISIONAL'}
                   </p>
                 </div>
               </div>
@@ -607,10 +877,10 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                     type="button"
                     onClick={onViewMedalStandings}
                     className="px-2.5 sm:px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-xl text-[9px] sm:text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-xs transition-all active:scale-95"
-                    title="Buka Klasemen Medali Daerah / Klub"
+                    title={t('live.medals')}
                   >
                     <Medal className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden xs:inline">Medali</span>
+                    <span className="hidden xs:inline">{t('live.medals')}</span>
                   </button>
                 )}
                 <button
@@ -619,7 +889,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                   className="px-3 sm:px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl text-[9px] sm:text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all active:scale-95"
                 >
                   <X className="w-3.5 h-3.5" />
-                  <span>Tutup</span>
+                  <span>{t('common.close')}</span>
                 </button>
               </div>
             </div>
@@ -636,7 +906,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                 }`}
               >
                 <Trophy className={`w-4 h-4 ${activeTab === 'KUALIFIKASI' ? 'text-amber-200' : 'text-arcus-red'}`} />
-                <span>RANKING</span>
+                <span>{t('live.tabRanking')}</span>
               </button>
               <button
                 type="button"
@@ -648,7 +918,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                 }`}
               >
                 <Swords className={`w-4 h-4 ${activeTab === 'ELIMINASI' ? 'text-amber-200' : 'text-amber-500'}`} />
-                <span>ADUAN</span>
+                <span>{t('live.tabElimination')}</span>
               </button>
             </div>
           </div>
@@ -674,11 +944,16 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                           <div className="flex items-center gap-2">
                             <Trophy className="w-4 h-4 sm:w-5 sm:h-5 text-amber-500 shrink-0" />
                             <h2 className="text-base sm:text-xl font-black font-oswald uppercase italic tracking-tight text-slate-900 leading-none">
-                              {activeTab === 'KUALIFIKASI' ? 'LIVE SCORE' : 'BAGAN ADUAN'}
+                              {activeTab === 'KUALIFIKASI' ? t('live.titleQual') : t('live.titleElim')}
                             </h2>
                           </div>
                           <p className="text-[10px] sm:text-xs font-black uppercase tracking-wider text-amber-600 mt-1 truncate">
-                            {getCategoryDisplayName(filterCategory, settings.categoryConfigs)}
+                            {getCategoryDisplayName(filterCategory, settings.categoryConfigs, lang)}
+                            {config?.distance ? ` • ${config.distance}` : ''}
+                            {activeTab === 'ELIMINASI' && effectiveH2hSize > 0 ? ` • ${effectiveH2hSize} Besar` : ''}
+                            {activeTab === 'ELIMINASI' && isModernCategory
+                              ? (isSetSystem ? ` • Set System (Target ${setTargetPoints})` : ' • Total Skor Akumulasi')
+                              : ''}
                           </p>
                         </div>
 
@@ -699,10 +974,10 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                                     ? 'bg-slate-900 border-slate-900 text-white'
                                     : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                                 }`}
-                                title="Cari Pemanah"
+                                title={t('common.search')}
                               >
                                 <Search className="w-3 h-3" />
-                                <span>Cari</span>
+                                <span>{t('common.search')}</span>
                               </button>
                             )}
                             <span className="px-2.5 py-1 rounded-lg bg-red-50 border border-red-200 text-arcus-red text-[9px] font-black uppercase tracking-widest flex items-center gap-1.5">
@@ -711,21 +986,21 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                             </span>
                           </div>
 
-                          {/* Session / Stage Pill Toggle (QUAL / ELIM) */}
+                          {/* Session / Stage Pill Toggle (Kualifikasi / Penyaringan Eliminasi) */}
                           {activeTab === 'KUALIFIKASI' && availableSessions.length > 1 && (
-                            <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200">
-                              {availableSessions.map(sess => (
+                            <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200 flex-wrap justify-end">
+                              {availableStages.map(st => (
                                 <button
-                                  key={sess}
+                                  key={st.sessionId}
                                   type="button"
-                                  onClick={() => setActiveSession(sess)}
+                                  onClick={() => setActiveSession(st.sessionId)}
                                   className={`px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider transition-all ${
-                                    activeSession === sess
+                                    activeSession === st.sessionId
                                       ? 'bg-slate-900 text-white shadow-2xs'
                                       : 'text-slate-600 hover:text-slate-900'
                                   }`}
                                 >
-                                  {sess === 'QUAL' ? 'QUAL' : (sess || '').replace('ELIM_', 'TOP ')}
+                                  {st.sessionId === 'QUAL' ? t('live.qualification') : `${st.stageSize} BESAR`}
                                 </button>
                               ))}
                             </div>
@@ -740,7 +1015,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                           <input
                             ref={searchInputRef}
                             type="text"
-                            placeholder="Cari nama pemanah, klub, daerah, atau bantalan..."
+                            placeholder={t('live.searchPlaceholder')}
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
                             className="w-full pl-9 pr-9 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-arcus-red transition-all"
@@ -755,7 +1030,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                               }
                             }}
                             className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
-                            title={searchTerm ? 'Hapus pencarian' : 'Tutup pencarian'}
+                            title={t('common.close')}
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -778,7 +1053,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                                 : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-white'
                             }`}
                           >
-                            {getCategoryDisplayName(cat, settings.categoryConfigs)}
+                            {getCategoryDisplayName(cat, settings.categoryConfigs, lang)}
                           </button>
                         ))}
                       </div>
@@ -859,7 +1134,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                           const isLastQualified = eliminationSize > 0 && (actualRankIdx + 1) === eliminationSize;
                           const isQualified = eliminationSize > 0 && (actualRankIdx + 1) <= eliminationSize;
                           const isExpanded = expandedRowId === row.id;
-                          const catLabel = getCategoryDisplayName(filterCategory, settings.categoryConfigs);
+                          const catLabel = getCategoryDisplayName(filterCategory, settings.categoryConfigs, lang);
 
                           return (
                             <React.Fragment key={row.id}>
@@ -920,7 +1195,13 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                                       </span>
                                     </div>
 
-                                    {/* Line 3: Inline End-by-End Mini Score Chips */}
+                                    {(row as any).isTeamEntry && (row as any).teamMembers && (row as any).teamMembers.length > 0 && (
+                                        <p className="text-[10px] font-bold text-blue-800 bg-blue-50/70 border border-blue-100 rounded-md px-2 py-0.5 truncate">
+                                          {t('live.teamMembers')}: {(row as any).teamMembers.map((tm: any) => tm.name).filter(Boolean).join(' • ')}
+                                        </p>
+                                      )}
+
+                                      {/* Line 3: Inline End-by-End Mini Score Chips */}
                                     {row.endScores && row.endScores.length > 0 && (
                                       <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap pt-0.5">
                                         {row.endScores.map((score, sIdx) => (
@@ -942,7 +1223,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                                     {/* Optional Expanded Per-Arrow Breakdown */}
                                     {isExpanded && (
                                       <div className="mt-2 pt-2 border-t border-slate-200/80 flex flex-wrap items-center gap-1.5 text-[10px]">
-                                        <span className="text-[8.5px] font-black uppercase tracking-wider text-slate-400 mr-1">Detail Rambahan:</span>
+                                        <span className="text-[8.5px] font-black uppercase tracking-wider text-slate-400 mr-1">{t('live.endDetail')}:</span>
                                         {row.endScores && row.endScores.length > 0 ? (
                                           row.endScores.map((score, sIdx) => (
                                             <span key={sIdx} className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-bold font-oswald">
@@ -950,7 +1231,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                                             </span>
                                           ))
                                         ) : (
-                                          <span className="text-slate-400 italic">Belum ada data rambahan</span>
+                                          <span className="text-slate-400 italic">{t('live.noEndData')}</span>
                                         )}
                                       </div>
                                     )}
@@ -987,67 +1268,231 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                               <Monitor className="w-8 h-8 text-slate-400" />
                             </div>
                             <p className="text-base sm:text-xl font-black uppercase font-oswald italic tracking-[0.25em] text-slate-400">
-                              {searchTerm ? 'Pemanah Tidak Ditemukan' : 'Menunggu Data Skor'}
+                              {searchTerm ? t('live.noArcherFound') : t('live.waitingScores')}
                             </p>
                           </div>
                         )}
                       </div>
                     ) : (
-                      <div className="p-3.5 sm:p-6">
-                        {matches.length > 0 && (
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-100 gap-3 mb-4">
-                            <div className="flex flex-col">
-                              <h3 className="text-base sm:text-lg font-black font-oswald uppercase italic text-slate-900 tracking-tight">Format Bagan Aduan</h3>
-                              <p className="text-[10px] font-bold text-slate-600 uppercase tracking-widest leading-none mt-1">Geser horizontal untuk menjelajahi babak eliminasi</p>
+                      <div className="p-3.5 sm:p-6 space-y-4">
+                        {/* Tahapan Eliminasi Sesuai Pengaturan Panitia */}
+                        {(configuredElimStages.length > 0 || roundsData.length > 0) && (
+                          <div className="space-y-3 pb-4 border-b border-slate-100">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                              <div className="flex flex-col">
+                                <h3 className="text-base sm:text-lg font-black font-oswald uppercase italic text-slate-900 tracking-tight">
+                                  {t('live.elimStagesTitle')}
+                                </h3>
+                                <p className="text-[10px] font-bold text-slate-600 uppercase tracking-wider mt-0.5">
+                                  {isPreviewBracket
+                                    ? `Pratinjau bagan ${effectiveH2hSize} Besar s/d Final • Slot terisi otomatis dari peringkat sementara`
+                                    : effectiveH2hSize > 0
+                                      ? `Sistem Gugur dimulai dari ${effectiveH2hSize} Besar${configuredElimStages.length > 0 ? ` (setelah Penyaringan ${configuredElimStages.map(s => `${s} Besar`).join(' → ')})` : ''}`
+                                      : `Babak Penyaringan Skor: ${configuredElimStages.map(s => `${s} Besar`).join(' → ')}`}
+                                </p>
+                              </div>
+
+                              {!activeElimScoringStageId && roundsData.length > 0 && (
+                                <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0 self-start sm:self-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => setElimDisplayMode('BRACKET')}
+                                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${elimDisplayMode === 'BRACKET' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-700 hover:text-slate-900'}`}
+                                  >
+                                    <Swords className="w-3.5 h-3.5 text-arcus-red" />
+                                    Bagan (Bracket)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setElimDisplayMode('CARDS')}
+                                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${elimDisplayMode === 'CARDS' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-700 hover:text-slate-900'}`}
+                                  >
+                                    <LayoutList className="w-3.5 h-3.5 text-blue-500" />
+                                    Daftar Match
+                                  </button>
+                                </div>
+                              )}
                             </div>
-                            <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0 self-start sm:self-center">
-                              <button 
-                                type="button"
-                                onClick={() => setElimDisplayMode('BRACKET')} 
-                                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${elimDisplayMode === 'BRACKET' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-700 hover:text-slate-900'}`}
-                              >
-                                <Swords className="w-3.5 h-3.5 text-arcus-red" />
-                                Bagan (Bracket)
-                              </button>
-                              <button 
-                                type="button"
-                                onClick={() => setElimDisplayMode('CARDS')} 
-                                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${elimDisplayMode === 'CARDS' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-700 hover:text-slate-900'}`}
-                              >
-                                <LayoutList className="w-3.5 h-3.5 text-blue-500" />
-                                Daftar Match
-                              </button>
+
+                            {/* Navigasi Babak Aktual: Penyaringan Skor + Bagan Aduan (32 Besar, 16 Besar, 8 Besar, 4 Besar, Final, Juara 3) */}
+                            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                              {roundsData.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveElimStageFilter('BRACKET_ALL')}
+                                  className={`px-3.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all shrink-0 ${
+                                    activeElimStageFilter === 'BRACKET_ALL'
+                                      ? 'bg-slate-900 border-slate-900 text-white shadow-2xs'
+                                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  Semua Bagan ({effectiveH2hSize} Besar)
+                                </button>
+                              )}
+
+                              {configuredElimStages.map(stageSize => {
+                                const sessKey = `ELIM_${stageSize}`;
+                                const isActive = activeElimStageFilter === sessKey;
+                                return (
+                                  <button
+                                    key={sessKey}
+                                    type="button"
+                                    onClick={() => setActiveElimStageFilter(sessKey)}
+                                    className={`px-3.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all shrink-0 ${
+                                      isActive
+                                        ? 'bg-purple-700 border-purple-800 text-white shadow-2xs'
+                                        : 'bg-purple-50/70 border-purple-200 text-purple-900 hover:bg-purple-100'
+                                    }`}
+                                  >
+                                    Penyaringan {stageSize} Besar
+                                  </button>
+                                );
+                              })}
+
+                              {roundsData.map(r => {
+                                const key = `ROUND_${r.round}`;
+                                const isActive = activeElimStageFilter === key;
+                                return (
+                                  <button
+                                    key={key}
+                                    type="button"
+                                    onClick={() => setActiveElimStageFilter(key)}
+                                    className={`px-3.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all shrink-0 ${
+                                      isActive
+                                        ? r.round === 1
+                                          ? 'bg-orange-600 border-orange-700 text-white shadow-2xs'
+                                          : 'bg-arcus-red border-arcus-red text-white shadow-2xs'
+                                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    {r.pillLabel}
+                                  </button>
+                                );
+                              })}
                             </div>
                           </div>
                         )}
-                        {matches.length === 0 ? (
-                          <div className="py-16 sm:py-28 rounded-2xl border-2 border-dashed border-slate-200 text-center flex flex-col items-center justify-center space-y-4">
-                            <Swords className="w-12 h-12 sm:w-16 sm:h-16 text-slate-200" />
-                            <p className="text-lg sm:text-xl font-black uppercase text-slate-500 tracking-[0.25em] font-oswald italic">Bagan aduan belum tersedia</p>
+
+                        {configuredElimStages.length === 0 && roundsData.length === 0 ? (
+                          <div className="py-16 sm:py-28 rounded-2xl border-2 border-dashed border-slate-200 text-center flex flex-col items-center justify-center space-y-3 px-4">
+                            <Swords className="w-12 h-12 sm:w-16 sm:h-16 text-slate-300" />
+                            <p className="text-base sm:text-xl font-black uppercase text-slate-700 tracking-[0.15em] font-oswald italic">
+                              Kategori Ini Hanya Kualifikasi
+                            </p>
+                            <p className="text-xs font-semibold text-slate-500 max-w-md">
+                              Panitia belum mengaktifkan babak penyaringan atau aduan (32/16/8/4 Besar) pada pengaturan kategori ini.
+                            </p>
+                          </div>
+                        ) : activeElimScoringStageId ? (
+                          <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white">
+                            <div className="px-4 py-3 bg-purple-50 border-b border-purple-100 flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <Trophy className="w-4 h-4 text-purple-700" />
+                                <span className="text-xs font-black uppercase tracking-wider text-purple-950">
+                                  Babak Penyaringan Skor • {activeElimScoringStageId.replace('ELIM_', '')} Besar
+                                </span>
+                              </div>
+                              <span className="text-[10px] font-bold text-purple-700 uppercase">
+                                {activeElimScoringBoard.length} Pemanah Terdaftar Skor
+                              </span>
+                            </div>
+                            <div className="divide-y divide-slate-100">
+                              {activeElimScoringBoard.map((row, idx) => {
+                                const cutSize = activeElimScoringCutoff.size;
+                                const isQualified = cutSize > 0 && (idx + 1) <= cutSize;
+                                const isLastQualified = cutSize > 0 && (idx + 1) === cutSize;
+                                return (
+                                  <React.Fragment key={row.id}>
+                                    <div className={`px-4 py-3 flex items-center justify-between gap-3 ${isQualified ? 'bg-emerald-50/25' : 'bg-white'}`}>
+                                      <div className="flex items-center gap-3 min-w-0">
+                                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-black font-oswald text-sm shrink-0 ${
+                                          idx === 0
+                                            ? 'bg-gradient-to-br from-amber-300 to-yellow-500 text-amber-950'
+                                            : idx === 1
+                                              ? 'bg-gradient-to-br from-slate-200 to-zinc-400 text-slate-900'
+                                              : idx === 2
+                                                ? 'bg-gradient-to-br from-amber-600 to-amber-700 text-white'
+                                                : isQualified
+                                                  ? 'bg-emerald-600 text-white'
+                                                  : 'bg-slate-100 text-slate-600'
+                                        }`}>
+                                          {row.displayRank || (idx + 1)}{row.tieLabel || ''}
+                                        </div>
+                                        <div className="min-w-0 space-y-1">
+                                          <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className="text-xs sm:text-sm font-black uppercase text-slate-900 truncate">
+                                              {row.name}
+                                            </span>
+                                            {isQualified && (
+                                              <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[8px] font-black uppercase">
+                                                LOLOS
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
+                                            <span className="font-bold text-slate-500 uppercase truncate">{row.club || '-'}</span>
+                                            <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-black font-oswald">
+                                              {labelSix}:{row.sixes}
+                                            </span>
+                                            <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700 font-black font-oswald">
+                                              {labelFive}:{row.fives}
+                                            </span>
+                                            {row.endScores && row.endScores.map((sc, sIdx) => (
+                                              <span key={sIdx} className={`px-1.5 py-0.5 rounded font-oswald font-black ${sc !== null ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-400'}`}>
+                                                {sc !== null ? sc : '-'}
+                                              </span>
+                                            ))}
+                                          </div>
+                                        </div>
+                                      </div>
+                                      <div className="text-right shrink-0">
+                                        <div className="text-xl font-black font-oswald italic text-slate-900 leading-none tabular-nums">{row.total}</div>
+                                        <div className="text-[8px] font-black text-slate-400 uppercase tracking-widest mt-1">PTS</div>
+                                      </div>
+                                    </div>
+                                    {isLastQualified && activeElimScoringCutoff.fullLabel && (
+                                      <div className="bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-600 text-white py-1.5 px-4 text-center flex items-center justify-center gap-2">
+                                        <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                                        <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-[0.2em] font-oswald italic">
+                                          {activeElimScoringCutoff.fullLabel}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </React.Fragment>
+                                );
+                              })}
+                              {activeElimScoringBoard.length === 0 && (
+                                <div className="py-16 text-center text-sm font-black uppercase tracking-widest text-slate-400">
+                                  Menunggu skor {activeElimScoringStageId.replace('ELIM_', '')} Besar
+                                </div>
+                              )}
+                            </div>
                           </div>
                         ) : elimDisplayMode === 'BRACKET' ? (
-                          <div className="flex gap-12 overflow-x-auto pb-8 pt-2 px-1 no-scrollbar scroll-smooth">
-                            {roundsData.map((round, rIndex) => (
-                              <div key={round.round} className="flex flex-col gap-8 min-w-[310px]">
+                          <div className="flex gap-10 overflow-x-auto pb-8 pt-2 px-1 no-scrollbar scroll-smooth">
+                            {visibleRoundsData.map((round, rIndex) => (
+                              <div key={round.round} className="flex flex-col gap-6 min-w-[310px]">
                                 <div className="text-center">
                                   <span className={`px-6 py-2 rounded-full text-[10px] font-black uppercase tracking-[0.2em] italic border shadow-md inline-block ${round.round === 1 ? 'bg-orange-600 border-orange-400 text-white' : 'bg-slate-950 border-purple-500 text-white'}`}>
                                     {round.label}
                                   </span>
                                 </div>
-                                <div className="flex flex-col h-full justify-around gap-8 min-h-[420px]">
+                                <div className="flex flex-col h-full justify-around gap-6 min-h-[380px]">
                                   {round.matches.map((match) => {
                                     const archerA = resolveBracketArcher(match.archerAId, match.seedRankA, match);
                                     const archerB = resolveBracketArcher(match.archerBId, match.seedRankB, match);
+                                    const placeholderA = getSlotPlaceholder(match, 'A');
+                                    const placeholderB = getSlotPlaceholder(match, 'B');
                                     const isTied = match.archerAId && match.archerBId && match.scoreA === match.scoreB && (match.scoreA > 0 || match.scoreB > 0);
                                     const hasShootOffRecord = match.isShootOff || match.shootOffA !== undefined || match.shootOffB !== undefined;
 
                                     return (
                                       <div key={match.id} className="relative group">
                                         <div className={`bg-white rounded-[2rem] border-2 overflow-hidden shadow-sm hover:shadow-xl transition-all ${
-                                          isTied && !match.winnerId 
-                                            ? 'border-amber-500 ring-4 ring-amber-400/40 shadow-amber-500/20 animate-pulse' 
-                                            : match.winnerId 
-                                              ? 'border-purple-200 ring-4 ring-purple-50' 
+                                          isTied && !match.winnerId
+                                            ? 'border-amber-500 ring-4 ring-amber-400/40 shadow-amber-500/20 animate-pulse'
+                                            : match.winnerId
+                                              ? 'border-purple-200 ring-4 ring-purple-50'
                                               : 'border-slate-100'
                                         }`}>
                                           <div className={`px-5 py-2.5 border-b flex justify-between items-center text-[9px] font-black uppercase tracking-widest ${
@@ -1068,11 +1513,11 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                                                 <AlertTriangle className="w-3 h-3 text-red-600 fill-current" /> SHOOT-OFF!
                                               </span>
                                             ) : match.winnerId ? (
-                                              <span className="text-emerald-400 flex items-center gap-1">
+                                              <span className="text-emerald-600 flex items-center gap-1">
                                                 <Medal className="w-3 h-3" /> SELESAI
                                               </span>
                                             ) : (
-                                              <span>ROUND {match.round}</span>
+                                              <span>{round.shortLabel}</span>
                                             )}
                                           </div>
                                           {hasShootOffRecord && (
@@ -1086,15 +1531,15 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                                               </div>
                                             </div>
                                           )}
-                                          <div className={`p-5 flex items-center justify-between gap-3 border-b ${match.winnerId === match.archerAId ? 'bg-purple-50/30' : ''}`}>
+                                          <div className={`p-5 flex items-center justify-between gap-3 border-b ${match.winnerId && match.winnerId === match.archerAId ? 'bg-purple-50/30' : ''}`}>
                                             <div className="flex items-center gap-3 flex-1 min-w-0">
-                                              <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-[10px] font-black ${match.winnerId === match.archerAId ? 'bg-purple-600 text-white shadow-md' : 'bg-slate-100 text-slate-700'}`}>
-                                                {match.winnerId === match.archerAId ? <Check className="w-4 h-4" /> : match.seedRankA ? `#${match.seedRankA}` : 'A'}
+                                              <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-[10px] font-black ${match.winnerId && match.winnerId === match.archerAId ? 'bg-purple-600 text-white shadow-md' : 'bg-slate-100 text-slate-700'}`}>
+                                                {match.winnerId && match.winnerId === match.archerAId ? <Check className="w-4 h-4" /> : match.seedRankA ? `#${match.seedRankA}` : 'A'}
                                               </div>
                                               <div className="min-w-0">
                                                 <div className="flex items-center gap-1.5">
-                                                  <span className={`font-black uppercase font-oswald text-xs sm:text-sm italic block truncate leading-tight ${match.winnerId === match.archerAId ? 'text-purple-700' : archerA ? 'text-slate-900' : 'text-slate-400'}`}>
-                                                    {archerA?.name || (match.seedRankA ? `Slot Peringkat #${match.seedRankA}` : 'BYE')}
+                                                  <span className={`font-black uppercase font-oswald text-xs sm:text-sm italic block truncate leading-tight ${match.winnerId && match.winnerId === match.archerAId ? 'text-purple-700' : archerA ? 'text-slate-900' : 'text-slate-400'}`}>
+                                                    {archerA?.name || placeholderA.title}
                                                   </span>
                                                   {archerA && match.seedRankA && (
                                                     <span className="px-1.5 py-0.5 bg-purple-100 text-purple-800 rounded text-[7px] font-black shrink-0">#{match.seedRankA}</span>
@@ -1106,7 +1551,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                                                   )}
                                                 </div>
                                                 <span className="text-[9px] sm:text-[10px] font-semibold text-slate-600 uppercase tracking-wider mt-1 block truncate">
-                                                  {archerA ? `${archerA.club || '-'} ${archerA.targetNo ? `(Bantalan ${archerA.targetNo}${archerA.position || ''})` : ''}` : match.seedRankA ? `Menunggu peringkat #${match.seedRankA}` : '-'}
+                                                  {archerA ? `${archerA.club || '-'} ${archerA.targetNo ? `(Bantalan ${archerA.targetNo}${archerA.position || ''})` : ''}` : placeholderA.sub}
                                                 </span>
                                               </div>
                                             </div>
@@ -1116,15 +1561,15 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                                               {match.scoreA}
                                             </div>
                                           </div>
-                                          <div className={`p-5 flex items-center justify-between gap-3 ${match.winnerId === match.archerBId ? 'bg-purple-50/30' : ''}`}>
+                                          <div className={`p-5 flex items-center justify-between gap-3 ${match.winnerId && match.winnerId === match.archerBId ? 'bg-purple-50/30' : ''}`}>
                                             <div className="flex items-center gap-3 flex-1 min-w-0">
-                                              <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-[10px] font-black ${match.winnerId === match.archerBId ? 'bg-purple-600 text-white shadow-md' : 'bg-slate-100 text-slate-700'}`}>
-                                                {match.winnerId === match.archerBId ? <Check className="w-4 h-4" /> : match.seedRankB ? `#${match.seedRankB}` : 'B'}
+                                              <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-[10px] font-black ${match.winnerId && match.winnerId === match.archerBId ? 'bg-purple-600 text-white shadow-md' : 'bg-slate-100 text-slate-700'}`}>
+                                                {match.winnerId && match.winnerId === match.archerBId ? <Check className="w-4 h-4" /> : match.seedRankB ? `#${match.seedRankB}` : 'B'}
                                               </div>
                                               <div className="min-w-0">
                                                 <div className="flex items-center gap-1.5">
-                                                  <span className={`font-black uppercase font-oswald text-xs sm:text-sm italic block truncate leading-tight ${match.winnerId === match.archerBId ? 'text-purple-700' : archerB ? 'text-slate-900' : 'text-slate-400'}`}>
-                                                    {archerB?.name || (match.seedRankB ? `Slot Peringkat #${match.seedRankB}` : 'BYE')}
+                                                  <span className={`font-black uppercase font-oswald text-xs sm:text-sm italic block truncate leading-tight ${match.winnerId && match.winnerId === match.archerBId ? 'text-purple-700' : archerB ? 'text-slate-900' : 'text-slate-400'}`}>
+                                                    {archerB?.name || placeholderB.title}
                                                   </span>
                                                   {archerB && match.seedRankB && (
                                                     <span className="px-1.5 py-0.5 bg-purple-100 text-purple-800 rounded text-[7px] font-black shrink-0">#{match.seedRankB}</span>
@@ -1136,7 +1581,7 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                                                   )}
                                                 </div>
                                                 <span className="text-[9px] sm:text-[10px] font-semibold text-slate-600 uppercase tracking-wider mt-1 block truncate">
-                                                  {archerB ? `${archerB.club || '-'} ${archerB.targetNo ? `(Bantalan ${archerB.targetNo}${archerB.position || ''})` : ''}` : match.seedRankB ? `Menunggu peringkat #${match.seedRankB}` : '-'}
+                                                  {archerB ? `${archerB.club || '-'} ${archerB.targetNo ? `(Bantalan ${archerB.targetNo}${archerB.position || ''})` : ''}` : placeholderB.sub}
                                                 </span>
                                               </div>
                                             </div>
@@ -1147,8 +1592,8 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                                             </div>
                                           </div>
                                         </div>
-                                        {rIndex < roundsData.length - 1 && round.round !== 1 && (
-                                          <div className="absolute top-1/2 -right-12 w-12 h-[2px] bg-slate-200 pointer-events-none"></div>
+                                        {rIndex < visibleRoundsData.length - 1 && round.round !== 1 && (
+                                          <div className="absolute top-1/2 -right-10 w-10 h-[2px] bg-slate-200 pointer-events-none"></div>
                                         )}
                                       </div>
                                     );
@@ -1158,49 +1603,74 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                             ))}
                           </div>
                         ) : (
-                          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-8">
-                            {matches.map((match) => {
-                              const archerA = resolveBracketArcher(match.archerAId, match.seedRankA, match);
-                              const archerB = resolveBracketArcher(match.archerBId, match.seedRankB, match);
-                              const isTied = match.archerAId && match.archerBId && match.scoreA === match.scoreB && (match.scoreA > 0 || match.scoreB > 0);
-                              const hasShootOffRecord = match.isShootOff || match.shootOffA !== undefined || match.shootOffB !== undefined;
-                              return (
-                                <div key={match.id} className={`bg-white border-slate-100 border-2 rounded-2xl sm:rounded-[2rem] flex flex-col overflow-hidden transition-all ${
-                                  isTied && !match.winnerId ? 'ring-4 ring-amber-400 border-amber-500 shadow-xl shadow-amber-500/20 animate-pulse' : ''
-                                }`}>
-                                  <div className={`${isTied && !match.winnerId ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-slate-950 font-black' : 'bg-slate-900'} px-5 py-3 flex justify-between items-center`}>
-                                    <div className="flex items-center gap-2">
-                                      <span className={`rounded-full ${isTied && !match.winnerId ? 'bg-white w-2.5 h-2.5 animate-ping' : 'bg-arcus-red w-2 h-2'}`} />
-                                      <span className={`font-black uppercase tracking-[0.2em] text-xs ${isTied && !match.winnerId ? 'text-slate-950' : 'text-white'}`}>
-                                        Match #{match.matchNo}
-                                      </span>
-                                      {hasShootOffRecord && (
-                                        <span className="px-2 py-0.5 bg-yellow-400 text-slate-950 rounded text-[9px] font-black uppercase">SHOOT-OFF</span>
-                                      )}
-                                    </div>
-                                    <span className={`font-black uppercase tracking-[0.2em] font-oswald italic text-xs ${isTied && !match.winnerId ? 'text-slate-950' : 'text-arcus-sun'}`}>
-                                      TOP {match.round}
-                                    </span>
-                                  </div>
-                                  <div className="p-4 space-y-3">
-                                    <div className={`flex items-center justify-between p-3 rounded-xl border-l-4 ${match.winnerId === match.archerAId ? 'bg-emerald-500/15 border-emerald-500' : 'bg-slate-50 border-slate-200'}`}>
-                                      <div className="min-w-0">
-                                        <p className="font-black font-oswald uppercase italic text-sm text-slate-900 truncate">{archerA?.name || (match.seedRankA ? `Slot Peringkat #${match.seedRankA}` : 'BYE')}</p>
-                                        <p className="text-[10px] font-bold text-slate-500 uppercase truncate">{archerA?.club || '-'}</p>
-                                      </div>
-                                      <div className={`text-2xl font-black font-oswald italic ${match.winnerId === match.archerAId ? 'text-emerald-600' : 'text-slate-900'}`}>{match.scoreA}</div>
-                                    </div>
-                                    <div className={`flex items-center justify-between p-3 rounded-xl border-l-4 ${match.winnerId === match.archerBId ? 'bg-emerald-500/15 border-emerald-500' : 'bg-slate-50 border-slate-200'}`}>
-                                      <div className="min-w-0">
-                                        <p className="font-black font-oswald uppercase italic text-sm text-slate-900 truncate">{archerB?.name || (match.seedRankB ? `Slot Peringkat #${match.seedRankB}` : 'BYE')}</p>
-                                        <p className="text-[10px] font-bold text-slate-500 uppercase truncate">{archerB?.club || '-'}</p>
-                                      </div>
-                                      <div className={`text-2xl font-black font-oswald italic ${match.winnerId === match.archerBId ? 'text-emerald-600' : 'text-slate-900'}`}>{match.scoreB}</div>
-                                    </div>
-                                  </div>
+                          <div className="space-y-8">
+                            {visibleRoundsData.map((round) => (
+                              <div key={round.round} className="space-y-4">
+                                <div className="flex items-center gap-3">
+                                  <span className={`px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-[0.2em] italic shadow-xs ${round.round === 1 ? 'bg-orange-600 text-white' : 'bg-slate-950 text-white'}`}>
+                                    {round.label}
+                                  </span>
+                                  <div className="h-px flex-1 bg-slate-200" />
+                                  <span className="text-[10px] font-black uppercase text-slate-500">
+                                    {round.matches.length} Match
+                                  </span>
                                 </div>
-                              );
-                            })}
+                                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+                                  {round.matches.map((match) => {
+                                    const archerA = resolveBracketArcher(match.archerAId, match.seedRankA, match);
+                                    const archerB = resolveBracketArcher(match.archerBId, match.seedRankB, match);
+                                    const placeholderA = getSlotPlaceholder(match, 'A');
+                                    const placeholderB = getSlotPlaceholder(match, 'B');
+                                    const isTied = match.archerAId && match.archerBId && match.scoreA === match.scoreB && (match.scoreA > 0 || match.scoreB > 0);
+                                    const hasShootOffRecord = match.isShootOff || match.shootOffA !== undefined || match.shootOffB !== undefined;
+                                    return (
+                                      <div key={match.id} className={`bg-white border-slate-100 border-2 rounded-2xl sm:rounded-[2rem] flex flex-col overflow-hidden transition-all ${
+                                        isTied && !match.winnerId ? 'ring-4 ring-amber-400 border-amber-500 shadow-xl shadow-amber-500/20 animate-pulse' : ''
+                                      }`}>
+                                        <div className={`${isTied && !match.winnerId ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-slate-950 font-black' : 'bg-slate-900'} px-5 py-3 flex justify-between items-center`}>
+                                          <div className="flex items-center gap-2">
+                                            <span className={`rounded-full ${isTied && !match.winnerId ? 'bg-white w-2.5 h-2.5 animate-ping' : 'bg-arcus-red w-2 h-2'}`} />
+                                            <span className={`font-black uppercase tracking-[0.2em] text-xs ${isTied && !match.winnerId ? 'text-slate-950' : 'text-white'}`}>
+                                              Match #{match.matchNo}
+                                            </span>
+                                            {hasShootOffRecord && (
+                                              <span className="px-2 py-0.5 bg-yellow-400 text-slate-950 rounded text-[9px] font-black uppercase">SHOOT-OFF</span>
+                                            )}
+                                          </div>
+                                          <span className={`font-black uppercase tracking-[0.2em] font-oswald italic text-xs ${isTied && !match.winnerId ? 'text-slate-950' : 'text-arcus-sun'}`}>
+                                            {round.shortLabel}
+                                          </span>
+                                        </div>
+                                        <div className="p-4 space-y-3">
+                                          <div className={`flex items-center justify-between p-3 rounded-xl border-l-4 ${match.winnerId && match.winnerId === match.archerAId ? 'bg-emerald-500/15 border-emerald-500' : 'bg-slate-50 border-slate-200'}`}>
+                                            <div className="min-w-0">
+                                              <p className="font-black font-oswald uppercase italic text-sm text-slate-900 truncate">
+                                                {archerA?.name || placeholderA.title}
+                                              </p>
+                                              <p className="text-[10px] font-bold text-slate-500 uppercase truncate">
+                                                {archerA ? (archerA.club || '-') : placeholderA.sub}
+                                              </p>
+                                            </div>
+                                            <div className={`text-2xl font-black font-oswald italic ${match.winnerId && match.winnerId === match.archerAId ? 'text-emerald-600' : 'text-slate-900'}`}>{match.scoreA}</div>
+                                          </div>
+                                          <div className={`flex items-center justify-between p-3 rounded-xl border-l-4 ${match.winnerId && match.winnerId === match.archerBId ? 'bg-emerald-500/15 border-emerald-500' : 'bg-slate-50 border-slate-200'}`}>
+                                            <div className="min-w-0">
+                                              <p className="font-black font-oswald uppercase italic text-sm text-slate-900 truncate">
+                                                {archerB?.name || placeholderB.title}
+                                              </p>
+                                              <p className="text-[10px] font-bold text-slate-500 uppercase truncate">
+                                                {archerB ? (archerB.club || '-') : placeholderB.sub}
+                                              </p>
+                                            </div>
+                                            <div className={`text-2xl font-black font-oswald italic ${match.winnerId && match.winnerId === match.archerBId ? 'text-emerald-600' : 'text-slate-900'}`}>{match.scoreB}</div>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))}
                           </div>
                         )}
                       </div>
@@ -1274,187 +1744,139 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                     </div>
                   </div>
                 ) : (
-              <div className="space-y-6">
-                {!isTVMode && matches.length > 0 && (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 border-b border-slate-100 gap-4 mb-4">
-                    <div className="flex flex-col">
-                      <h3 className="text-lg font-black font-oswald uppercase italic text-slate-900 tracking-tight">Format Bagan Aduan</h3>
-                      <p className="text-[10px] font-bold text-slate-700 uppercase tracking-widest leading-none mt-1">Gunakan geser horizontal untuk menjelajahi babak eliminasi</p>
-                    </div>
-                    <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-2xl border border-slate-200 shrink-0 self-start sm:self-center">
-                      <button 
-                        type="button"
-                        onClick={() => setElimDisplayMode('BRACKET')} 
-                        className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all ${elimDisplayMode === 'BRACKET' ? 'bg-white shadow-md text-slate-900' : 'text-slate-700 hover:text-slate-600'}`}
-                      >
-                        <Swords className="w-3.5 h-3.5 text-arcus-red" />
-                        Visual Bagan (Bracket)
-                      </button>
-                      <button 
-                        type="button"
-                        onClick={() => setElimDisplayMode('CARDS')} 
-                        className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all ${elimDisplayMode === 'CARDS' ? 'bg-white shadow-md text-slate-900' : 'text-slate-700 hover:text-slate-600'}`}
-                      >
-                        <LayoutList className="w-3.5 h-3.5 text-blue-500" />
-                        Daftar Match (Grid)
-                      </button>
-                    </div>
+              <div className="space-y-6 p-4 sm:p-8">
+                {roundsData.length === 0 ? (
+                  <div className="col-span-full py-20 sm:py-40 rounded-[2rem] sm:rounded-[4rem] border-4 border-dashed border-white/10 text-center flex flex-col items-center justify-center space-y-6">
+                     <Swords className="w-12 h-12 sm:w-20 sm:h-20 text-white/20" />
+                     <p className="text-xl sm:text-2xl font-black uppercase text-white/60 tracking-[0.2em] font-oswald italic">
+                       {configuredElimStages.length > 0
+                         ? `Babak Penyaringan: ${configuredElimStages.map(s => `${s} Besar`).join(' → ')}`
+                         : 'Kategori Ini Hanya Kualifikasi'}
+                     </p>
                   </div>
-                )}
-
-                {matches.length === 0 ? (
-                  <div className="col-span-full py-20 sm:py-40 rounded-[2rem] sm:rounded-[4rem] border-4 border-dashed border-slate-100 text-center flex flex-col items-center justify-center space-y-6">
-                     <Swords className="w-12 h-12 sm:w-20 sm:h-20 text-slate-100" />
-                     <p className="text-xl sm:text-2xl font-black uppercase text-slate-600 tracking-[0.3em] font-oswald italic">Bagan aduan belum tersedia</p>
-                  </div>
-                ) : (elimDisplayMode === 'BRACKET' && !isTVMode) ? (
-                  <div className="flex gap-12 overflow-x-auto pb-12 pt-4 px-2 no-scrollbar scroll-smooth">
-                    {roundsData.map((round, rIndex) => (
-                      <div key={round.round} className="flex flex-col gap-8 min-w-[325px]">
-                        <div className="text-center">
-                          <span className={`px-6 py-2 rounded-full text-[10px] font-black uppercase tracking-[0.2em] italic border shadow-md inline-block ${round.round === 1 ? 'bg-orange-600 border-orange-400 text-white' : 'bg-slate-950 border-purple-500 text-white'}`}>
+                ) : (
+                  <div className="space-y-12">
+                    {visibleRoundsData.map((round) => (
+                      <div key={round.round} className="space-y-6">
+                        <div className="flex items-center gap-4">
+                          <span className={`px-6 py-2 rounded-full text-xs sm:text-sm font-black uppercase tracking-[0.25em] italic border ${round.round === 1 ? 'bg-orange-600 border-orange-400 text-white' : 'bg-arcus-red border-red-400 text-white'}`}>
                             {round.label}
                           </span>
+                          <div className="h-px flex-1 bg-white/10" />
                         </div>
-
-                        <div className="flex flex-col h-full justify-around gap-8 min-h-[450px]">
+                        <div className="grid grid-cols-1 gap-6 sm:gap-10">
                           {round.matches.map((match) => {
                             const archerA = resolveBracketArcher(match.archerAId, match.seedRankA, match);
                             const archerB = resolveBracketArcher(match.archerBId, match.seedRankB, match);
+                            const placeholderA = getSlotPlaceholder(match, 'A');
+                            const placeholderB = getSlotPlaceholder(match, 'B');
                             const isTied = match.archerAId && match.archerBId && match.scoreA === match.scoreB && (match.scoreA > 0 || match.scoreB > 0);
                             const hasShootOffRecord = match.isShootOff || match.shootOffA !== undefined || match.shootOffB !== undefined;
 
                             return (
-                              <div key={match.id} className="relative group">
-                                <div className={`bg-white rounded-[2rem] border-2 overflow-hidden shadow-sm hover:shadow-xl transition-all ${
-                                  isTied && !match.winnerId 
-                                    ? 'border-amber-500 ring-4 ring-amber-400/40 shadow-amber-500/20 animate-pulse' 
-                                    : match.winnerId 
-                                      ? 'border-purple-200 ring-4 ring-purple-50' 
-                                      : 'border-slate-100'
-                                }`}>
-                                  {/* Match ID Header */}
-                                  <div className={`px-5 py-2.5 border-b flex justify-between items-center text-[9px] font-black uppercase tracking-widest ${
-                                    isTied && !match.winnerId
-                                      ? 'bg-amber-500 text-slate-950 font-black'
-                                      : hasShootOffRecord
-                                        ? 'bg-purple-900 text-white'
-                                        : 'bg-slate-50 text-slate-700 border-slate-100'
-                                  }`}>
-                                    <div className="flex items-center gap-1.5">
-                                      <span>Match #{match.matchNo}</span>
-                                      {hasShootOffRecord && (
-                                        <span className="px-1.5 py-0.5 bg-yellow-400 text-slate-950 rounded text-[7px] font-black uppercase">
-                                          SHOOT-OFF
-                                        </span>
-                                      )}
-                                    </div>
-                                    {isTied && !match.winnerId ? (
-                                      <span className="flex items-center gap-1 text-slate-950 font-black animate-bounce">
-                                        <AlertTriangle className="w-3 h-3 text-red-600 fill-current" /> SHOOT-OFF!
+                              <div key={match.id} className={`bg-white/5 border border-white/10 rounded-[2rem] flex flex-col overflow-hidden transition-all duration-700 ${
+                                isTied && !match.winnerId ? 'ring-4 ring-amber-400 border-amber-500 shadow-xl shadow-amber-500/20 animate-pulse' : ''
+                              }`}>
+                                <div className={`${
+                                  isTied && !match.winnerId
+                                    ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-slate-950 font-black'
+                                    : 'bg-white/5'
+                                } backdrop-blur-md px-6 sm:px-10 py-3 sm:py-5 flex justify-between items-center`}>
+                                  <div className="flex items-center gap-3 sm:gap-4">
+                                    <span className={`rounded-full w-3 h-3 ${isTied && !match.winnerId ? 'bg-white animate-ping' : 'bg-arcus-red'}`} />
+                                    <span className={`font-black uppercase tracking-[0.3em] ${isTied && !match.winnerId ? 'text-slate-950 text-base' : 'text-white/70 text-lg'}`}>
+                                      Match #{match.matchNo}
+                                    </span>
+                                    {hasShootOffRecord && (
+                                      <span className="px-2.5 py-0.5 bg-yellow-400 text-slate-950 rounded-md text-[9px] font-black uppercase tracking-wider">
+                                        SHOOT-OFF
                                       </span>
-                                    ) : match.winnerId ? (
-                                      <span className="text-emerald-400 flex items-center gap-1">
-                                        <Medal className="w-3 h-3" /> SELESAI
-                                      </span>
-                                    ) : (
-                                      <span>ROUND {match.round}</span>
                                     )}
                                   </div>
+                                  <div className="flex items-center gap-2">
+                                    {isTied && !match.winnerId && (
+                                      <span className="px-3 py-1 bg-white text-orange-700 rounded-full font-black text-[9px] uppercase animate-pulse">
+                                        ⚠️ SKOR SERI
+                                      </span>
+                                    )}
+                                    <span className={`font-black uppercase tracking-[0.2em] font-oswald italic text-2xl sm:text-3xl ${
+                                      isTied && !match.winnerId ? 'text-slate-950' : 'text-arcus-sun'
+                                    }`}>{round.shortLabel}</span>
+                                  </div>
+                                </div>
 
-                                  {/* Display Before & After Shoot-Off in Bracket */}
-                                  {hasShootOffRecord && (
-                                    <div className="bg-amber-50/80 px-4 py-2 border-b border-amber-200/80 flex items-center justify-between text-[8px] font-black uppercase">
-                                      <div className="text-slate-600">
-                                        <span className="opacity-60">Regulasi: </span>
-                                        <span className="font-bold text-slate-900">{match.scoreA} - {match.scoreB}</span>
-                                      </div>
-                                      <div className="text-amber-900 bg-amber-200/90 px-2 py-0.5 rounded font-black">
-                                        S.O: {match.shootOffA ?? '-'}{match.shootOffClosestA ? ' (X)' : ''} vs {match.shootOffB ?? '-'}{match.shootOffClosestB ? ' (X)' : ''}
-                                      </div>
+                                {hasShootOffRecord && (
+                                  <div className="px-6 sm:px-10 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-3 border-b bg-amber-500/20 border-amber-500/30 text-white">
+                                    <div className="flex items-center gap-2">
+                                      <AlertTriangle className="w-4 h-4 text-yellow-400" />
+                                      <span className="text-xs font-black uppercase tracking-wider">
+                                        Skor Regulasi: <span className="font-oswald text-base text-yellow-300">{match.scoreA} - {match.scoreB}</span>
+                                      </span>
                                     </div>
-                                  )}
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-xs font-bold uppercase">1 Panah Shoot-Off:</span>
+                                      <span className="px-3 py-1 bg-amber-500 text-slate-950 rounded-lg text-sm font-black font-oswald">
+                                        {archerA?.name?.split(' ')[0] || 'A'}: {match.shootOffA ?? '-'}{match.shootOffClosestA ? ' (★)' : ''} &nbsp;|&nbsp; {archerB?.name?.split(' ')[0] || 'B'}: {match.shootOffB ?? '-'}{match.shootOffClosestB ? ' (★)' : ''}
+                                      </span>
+                                    </div>
+                                  </div>
+                                )}
 
-                                  {/* Slot A */}
-                                  <div className={`p-5 flex items-center justify-between gap-3 border-b ${match.winnerId === match.archerAId ? 'bg-purple-50/30' : ''}`}>
-                                    <div className="flex items-center gap-3 flex-1 min-w-0">
-                                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-[10px] font-black ${match.winnerId === match.archerAId ? 'bg-purple-600 text-white shadow-md' : 'bg-slate-100 text-slate-700'}`}>
-                                        {match.winnerId === match.archerAId ? <Check className="w-4 h-4" /> : match.seedRankA ? `#${match.seedRankA}` : 'A'}
+                                <div className="p-6 sm:p-10 space-y-6">
+                                  <div className={`flex items-center justify-between p-6 sm:p-8 rounded-2xl border border-white/10 ${match.winnerId && match.winnerId === match.archerAId ? 'bg-emerald-500/20 border-emerald-500' : 'bg-white/5'}`}>
+                                    <div className="flex items-center gap-4 sm:gap-10 min-w-0">
+                                      <div className="w-16 h-16 sm:w-24 sm:h-24 text-2xl sm:text-4xl bg-slate-900 rounded-2xl flex items-center justify-center text-white font-black font-oswald italic shadow-2xl shrink-0">
+                                        {archerA?.targetNo ? `${archerA.targetNo}${archerA.position || ''}` : match.seedRankA ? `#${match.seedRankA}` : '-'}
                                       </div>
                                       <div className="min-w-0">
-                                        <div className="flex items-center gap-1.5">
-                                          <span className={`font-black uppercase font-oswald text-xs sm:text-sm italic block truncate leading-tight ${match.winnerId === match.archerAId ? 'text-purple-700' : archerA ? 'text-slate-900' : 'text-slate-400'}`}>
-                                            {archerA?.name || (match.seedRankA ? `Slot Peringkat #${match.seedRankA}` : 'BYE')}
-                                          </span>
-                                          {archerA && match.seedRankA && (
-                                            <span className="px-1.5 py-0.5 bg-purple-100 text-purple-800 rounded text-[7px] font-black shrink-0">
-                                              #{match.seedRankA}
-                                            </span>
-                                          )}
-                                          {match.shootOffA !== undefined && (
-                                            <span className="px-1.5 py-0.5 bg-amber-100 border border-amber-300 text-amber-900 rounded text-[7px] font-black shrink-0">
-                                              SO: {match.shootOffA}{match.shootOffClosestA ? '★' : ''}
-                                            </span>
-                                          )}
-                                        </div>
-                                        <span className="text-[9px] sm:text-[10px] font-semibold text-slate-600 uppercase tracking-wider mt-1 block truncate">
-                                          {archerA ? `${archerA.club || '-'} ${archerA.targetNo ? `(Bantalan ${archerA.targetNo}${archerA.position || ''})` : ''}` : match.seedRankA ? `Menunggu peringkat #${match.seedRankA}` : '-'}
-                                        </span>
+                                        <p className="font-black font-oswald uppercase italic leading-tight tracking-tight text-3xl sm:text-6xl text-white truncate">
+                                          {archerA?.name || placeholderA.title}
+                                        </p>
+                                        <p className="font-bold uppercase tracking-wider text-sm sm:text-xl text-white/70 mt-2 truncate">
+                                          {archerA ? (archerA.club || '-') : placeholderA.sub}
+                                        </p>
                                       </div>
                                     </div>
-                                    <div className={`w-12 h-12 rounded-xl flex items-center justify-center text-xl font-black font-oswald border shadow-inner ${
-                                      isTied && !match.winnerId 
-                                        ? 'bg-amber-50 border-amber-300 text-amber-800' 
-                                        : match.scoreA > match.scoreB 
-                                          ? 'bg-emerald-50 border-emerald-100 text-emerald-700' 
-                                          : 'bg-white border-slate-100 text-slate-900'
-                                    }`}>
+                                    <div className={`font-black font-oswald italic tracking-tighter tabular-nums text-6xl sm:text-8xl ${match.winnerId && match.winnerId === match.archerAId ? 'text-emerald-400' : 'text-white/90'}`}>
                                       {match.scoreA}
                                     </div>
                                   </div>
 
-                                  {/* Slot B */}
-                                  <div className={`p-5 flex items-center justify-between gap-3 ${match.winnerId === match.archerBId ? 'bg-purple-50/30' : ''}`}>
-                                    <div className="flex items-center gap-3 flex-1 min-w-0">
-                                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-[10px] font-black ${match.winnerId === match.archerBId ? 'bg-purple-600 text-white shadow-md' : 'bg-slate-100 text-slate-700'}`}>
-                                        {match.winnerId === match.archerBId ? <Check className="w-4 h-4" /> : match.seedRankB ? `#${match.seedRankB}` : 'B'}
+                                  <div className="flex justify-center -my-4 relative z-10">
+                                    <div className="w-12 h-12 sm:w-16 sm:h-16 text-lg sm:text-2xl bg-arcus-red rounded-full flex items-center justify-center text-white font-black italic shadow-lg border-4 border-slate-900">VS</div>
+                                  </div>
+
+                                  <div className={`flex items-center justify-between p-6 sm:p-8 rounded-2xl border border-white/10 ${match.winnerId && match.winnerId === match.archerBId ? 'bg-emerald-500/20 border-emerald-500' : 'bg-white/5'}`}>
+                                    <div className="flex items-center gap-4 sm:gap-10 min-w-0">
+                                      <div className="w-16 h-16 sm:w-24 sm:h-24 text-2xl sm:text-4xl bg-slate-900 rounded-2xl flex items-center justify-center text-white font-black font-oswald italic shadow-2xl shrink-0">
+                                        {archerB?.targetNo ? `${archerB.targetNo}${archerB.position || ''}` : match.seedRankB ? `#${match.seedRankB}` : '-'}
                                       </div>
                                       <div className="min-w-0">
-                                        <div className="flex items-center gap-1.5">
-                                          <span className={`font-black uppercase font-oswald text-xs sm:text-sm italic block truncate leading-tight ${match.winnerId === match.archerBId ? 'text-purple-700' : archerB ? 'text-slate-900' : 'text-slate-400'}`}>
-                                            {archerB?.name || (match.seedRankB ? `Slot Peringkat #${match.seedRankB}` : 'BYE')}
-                                          </span>
-                                          {archerB && match.seedRankB && (
-                                            <span className="px-1.5 py-0.5 bg-purple-100 text-purple-800 rounded text-[7px] font-black shrink-0">
-                                              #{match.seedRankB}
-                                            </span>
-                                          )}
-                                          {match.shootOffB !== undefined && (
-                                            <span className="px-1.5 py-0.5 bg-amber-100 border border-amber-300 text-amber-900 rounded text-[7px] font-black shrink-0">
-                                              SO: {match.shootOffB}{match.shootOffClosestB ? '★' : ''}
-                                            </span>
-                                          )}
-                                        </div>
-                                        <span className="text-[9px] sm:text-[10px] font-semibold text-slate-600 uppercase tracking-wider mt-1 block truncate">
-                                          {archerB ? `${archerB.club || '-'} ${archerB.targetNo ? `(Bantalan ${archerB.targetNo}${archerB.position || ''})` : ''}` : match.seedRankB ? `Menunggu peringkat #${match.seedRankB}` : '-'}
-                                        </span>
+                                        <p className="font-black font-oswald uppercase italic leading-tight tracking-tight text-3xl sm:text-6xl text-white truncate">
+                                          {archerB?.name || placeholderB.title}
+                                        </p>
+                                        <p className="font-bold uppercase tracking-wider text-sm sm:text-xl text-white/70 mt-2 truncate">
+                                          {archerB ? (archerB.club || '-') : placeholderB.sub}
+                                        </p>
                                       </div>
                                     </div>
-                                    <div className={`w-12 h-12 rounded-xl flex items-center justify-center text-xl font-black font-oswald border shadow-inner ${
-                                      isTied && !match.winnerId 
-                                        ? 'bg-amber-50 border-amber-300 text-amber-800' 
-                                        : match.scoreB > match.scoreA 
-                                          ? 'bg-emerald-50 border-emerald-100 text-emerald-700' 
-                                          : 'bg-white border-slate-100 text-slate-900'
-                                    }`}>
+                                    <div className={`font-black font-oswald italic tracking-tighter tabular-nums text-6xl sm:text-8xl ${match.winnerId && match.winnerId === match.archerBId ? 'text-emerald-400' : 'text-white/90'}`}>
                                       {match.scoreB}
                                     </div>
                                   </div>
                                 </div>
 
-                                {/* Connector Line Visualization */}
-                                {rIndex < roundsData.length - 1 && round.round !== 1 && (
-                                  <div className="absolute top-1/2 -right-12 w-12 h-[2px] bg-slate-200 pointer-events-none"></div>
+                                {match.winnerId && (
+                                  <motion.div
+                                    initial={{ opacity: 0, y: 20 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    className="bg-emerald-500/20 text-center border-t border-emerald-500/20 py-6"
+                                  >
+                                    <p className="font-black text-emerald-400 uppercase tracking-[0.4em] italic flex items-center justify-center gap-4 text-xl">
+                                      <Medal className="w-6 h-6" />
+                                      WINNER: {(effectiveCategoryArchers.find(a => a.id === match.winnerId) || archersList.find(a => a.id === match.winnerId))?.name}
+                                    </p>
+                                  </motion.div>
                                 )}
                               </div>
                             );
@@ -1463,155 +1885,9 @@ const LiveScoreboard: React.FC<Props> = ({ state, onBack, onViewMedalStandings, 
                       </div>
                     ))}
                   </div>
-                 ) : (
-                  <div className={`${isTVMode ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-2'} grid gap-4 sm:gap-10`}>
-                    {matches.map((match) => {
-                    const archerA = resolveBracketArcher(match.archerAId, match.seedRankA, match);
-                    const archerB = resolveBracketArcher(match.archerBId, match.seedRankB, match);
-                    
-                    const isTied = match.archerAId && match.archerBId && match.scoreA === match.scoreB && (match.scoreA > 0 || match.scoreB > 0);
-                    const hasShootOffRecord = match.isShootOff || match.shootOffA !== undefined || match.shootOffB !== undefined;
-                    
-                    return (
-                      <div key={match.id} className={`${isTVMode ? 'bg-transparent border-white/5' : 'bg-white border-slate-100 border-2 rounded-2xl sm:rounded-[2.5rem]'} flex flex-col overflow-hidden transition-all duration-700 ${
-                        isTied && !match.winnerId ? 'ring-4 ring-amber-400 border-amber-500 shadow-xl shadow-amber-500/20 animate-pulse' : ''
-                      }`}>
-                         <div className={`${
-                           isTied && !match.winnerId 
-                             ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-slate-950 font-black' 
-                             : isTVMode 
-                               ? 'bg-white/5' 
-                               : 'bg-slate-900/80'
-                         } backdrop-blur-md px-6 sm:px-10 py-3 sm:py-5 flex justify-between items-center`}>
-                            <div className="flex items-center gap-3 sm:gap-4">
-                                <span className={`rounded-full ${isTied && !match.winnerId ? 'bg-white w-3 h-3 animate-ping' : 'bg-arcus-red'} ${isTVMode ? 'w-3 h-3' : 'w-2 h-2'}`} />
-                                <span className={`font-black uppercase tracking-[0.3em] ${
-                                  isTied && !match.winnerId ? 'text-slate-950 text-xs sm:text-base font-black' : isTVMode ? 'text-white/60 text-lg' : 'text-white/90 text-[8px] sm:text-xs'
-                                }`}>
-                                  Match #{match.matchNo}
-                                </span>
-                                {hasShootOffRecord && (
-                                  <span className="px-2.5 py-0.5 bg-yellow-400 text-slate-950 rounded-md text-[9px] font-black uppercase tracking-wider">
-                                    SHOOT-OFF
-                                  </span>
-                                )}
-                            </div>
-                            <div className="flex items-center gap-2">
-                               {isTied && !match.winnerId && (
-                                 <span className="px-3 py-1 bg-white text-orange-700 rounded-full font-black text-[9px] uppercase animate-pulse">
-                                   ⚠️ SKOR SERI
-                                 </span>
-                               )}
-                               <span className={`font-black uppercase tracking-[0.3em] font-oswald italic ${
-                                 isTied && !match.winnerId ? 'text-slate-950 font-black' : 'text-arcus-sun'
-                               } ${isTVMode ? 'text-3xl' : 'text-[8px] sm:text-xs'}`}>TOP {match.round}</span>
-                            </div>
-                         </div>
-
-                         {/* Real-time Shoot-Off Detail Bar (Before vs After) */}
-                         {hasShootOffRecord && (
-                            <div className={`px-6 sm:px-10 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-3 border-b ${
-                              isTVMode ? 'bg-amber-500/20 border-amber-500/30 text-white' : 'bg-amber-50 border-amber-200 text-amber-950'
-                            }`}>
-                               <div className="flex items-center gap-2">
-                                  <AlertTriangle className={`w-4 h-4 ${isTVMode ? 'text-yellow-400' : 'text-amber-600'}`} />
-                                  <span className="text-[10px] sm:text-xs font-black uppercase tracking-wider">
-                                     Skor Regulasi (Sebelum): <span className="font-oswald text-sm sm:text-base text-purple-700">{match.scoreA} - {match.scoreB}</span>
-                                  </span>
-                               </div>
-                               <div className="flex items-center gap-2">
-                                  <span className="text-[10px] sm:text-xs font-bold uppercase">1 Panah Shoot-Off:</span>
-                                  <span className="px-3 py-1 bg-amber-500 text-slate-950 rounded-lg text-xs sm:text-sm font-black font-oswald">
-                                     {archerA?.name?.split(' ')[0]}: {match.shootOffA ?? '-'}{match.shootOffClosestA ? ' (★)' : ''} &nbsp;|&nbsp; {archerB?.name?.split(' ')[0]}: {match.shootOffB ?? '-'}{match.shootOffClosestB ? ' (★)' : ''}
-                                  </span>
-                               </div>
-                            </div>
-                         )}
-                         
-                         <div className={`${isTVMode ? 'p-0 py-10 space-y-4' : 'p-4 sm:p-10 space-y-3 sm:space-y-8'}`}>
-                            {/* Archer A */}
-                            <div className={`flex items-center justify-between transition-all duration-500 ${isTVMode ? 'p-8 bg-white/5 border-white/5' : 'p-3 sm:p-8 rounded-xl sm:rounded-3xl border-l-4 sm:border-l-8 shadow-sm sm:shadow-xl'} ${match.winnerId === match.archerAId ? 'bg-emerald-500/20 border-emerald-500' : !isTVMode ? 'bg-slate-50 border-slate-200' : ''}`}>
-                               <div className="flex items-center gap-4 sm:gap-10">
-                                  <div className={`${isTVMode ? 'w-24 h-24 text-4xl' : 'w-9 h-9 sm:w-16 sm:h-16 text-sm sm:text-2xl'} bg-slate-900 rounded-lg sm:rounded-2xl flex items-center justify-center text-white font-black font-oswald italic shadow-2xl shrink-0`}>
-                                     {archerA?.targetNo || '-'}{archerA?.position || ''}
-                                  </div>
-                                  <div>
-                                     <div className="flex items-center gap-2">
-                                       <p className={`font-black font-oswald uppercase italic leading-tight tracking-tight ${isTVMode ? 'text-7xl text-white' : 'text-base sm:text-xl md:text-2xl text-slate-900'}`}>
-                                         {archerA?.name || (match.seedRankA ? `Slot Peringkat #${match.seedRankA}` : 'BYE')}
-                                       </p>
-                                       {archerA && match.seedRankA && (
-                                         <span className="px-2 py-0.5 bg-purple-100 text-purple-800 text-[10px] sm:text-xs font-black rounded uppercase">
-                                           #{match.seedRankA}
-                                         </span>
-                                       )}
-                                       {match.shootOffA !== undefined && (
-                                         <span className="px-2 py-0.5 bg-amber-400 text-slate-950 text-[10px] sm:text-xs font-black rounded uppercase">
-                                           SO: {match.shootOffA}{match.shootOffClosestA ? ' (X)' : ''}
-                                         </span>
-                                       )}
-                                     </div>
-                                     <p className={`font-bold uppercase tracking-wider ${isTVMode ? 'text-xl text-white/70 mt-4' : 'text-xs sm:text-sm text-slate-600 mt-1 sm:mt-2'}`}>
-                                       {archerA?.club || (match.seedRankA ? `Menunggu Peringkat #${match.seedRankA}` : '-')}
-                                     </p>
-                                  </div>
-                                </div>
-                                <div className={`font-black font-oswald italic tracking-tighter tabular-nums ${isTVMode ? 'text-[10rem]' : 'text-3xl sm:text-6xl'} ${match.winnerId === match.archerAId ? 'text-emerald-500' : 'text-white/80'}`}>
-                                   {match.scoreA}
-                                </div>
-                            </div>
-
-                            <div className={`flex justify-center relative z-10 ${isTVMode ? '-my-10' : '-my-6'}`}>
-                               <div className={`${isTVMode ? 'w-24 h-24 text-3xl' : 'w-8 h-8 sm:w-14 sm:h-14 text-xs sm:text-xl'} bg-arcus-red rounded-full flex items-center justify-center text-white font-black italic shadow-lg border-2 sm:border-4 border-white`}>VS</div>
-                            </div>
-
-                            {/* Archer B */}
-                            <div className={`flex items-center justify-between transition-all duration-500 ${isTVMode ? 'p-8 bg-white/5 border-white/5' : 'p-3 sm:p-8 rounded-xl sm:rounded-3xl border-l-4 sm:border-l-8 shadow-sm sm:shadow-xl'} ${match.winnerId === match.archerBId ? 'bg-emerald-500/20 border-emerald-500' : !isTVMode ? 'bg-slate-50 border-slate-200' : ''}`}>
-                               <div className="flex items-center gap-4 sm:gap-10">
-                                  <div className={`${isTVMode ? 'w-24 h-24 text-4xl' : 'w-9 h-9 sm:w-16 sm:h-16 text-sm sm:text-2xl'} bg-slate-900 rounded-lg sm:rounded-2xl flex items-center justify-center text-white font-black font-oswald italic shadow-2xl shrink-0`}>
-                                     {archerB?.targetNo || '-'}{archerB?.position || ''}
-                                  </div>
-                                  <div>
-                                     <div className="flex items-center gap-2">
-                                       <p className={`font-black font-oswald uppercase italic leading-tight tracking-tight ${isTVMode ? 'text-7xl text-white' : 'text-base sm:text-xl md:text-2xl text-slate-900'}`}>
-                                         {archerB?.name || (match.seedRankB ? `Slot Peringkat #${match.seedRankB}` : 'BYE')}
-                                       </p>
-                                       {archerB && match.seedRankB && (
-                                         <span className="px-2 py-0.5 bg-purple-100 text-purple-800 text-[10px] sm:text-xs font-black rounded uppercase">
-                                           #{match.seedRankB}
-                                         </span>
-                                       )}
-                                     </div>
-                                     <p className={`font-bold uppercase tracking-wider ${isTVMode ? 'text-xl text-white/70 mt-4' : 'text-xs sm:text-sm text-slate-600 mt-1 sm:mt-2'}`}>
-                                       {archerB?.club || (match.seedRankB ? `Menunggu Peringkat #${match.seedRankB}` : '-')}
-                                     </p>
-                                  </div>
-                               </div>
-                               <div className={`font-black font-oswald italic tracking-tighter tabular-nums ${isTVMode ? 'text-[10rem]' : 'text-3xl sm:text-6xl'} ${match.winnerId === match.archerBId ? 'text-emerald-500' : 'text-white/80'}`}>
-                                  {match.scoreB}
-                               </div>
-                            </div>
-                         </div>
-                         
-                         {match.winnerId && (
-                           <motion.div 
-                             initial={{ opacity: 0, y: 20 }}
-                             animate={{ opacity: 1, y: 0 }}
-                             className={`bg-emerald-500/20 text-center border-t border-emerald-500/20 ${isTVMode ? 'py-8' : 'py-4'}`}
-                           >
-                              <p className={`font-black text-emerald-500 uppercase tracking-[0.4em] italic flex items-center justify-center gap-6 ${isTVMode ? 'text-2xl' : 'text-xs'}`}>
-                                <Medal className={isTVMode ? 'w-8 h-8' : 'w-4 h-4'} />
-                                WINNER: {archersList.find(a => a.id === match.winnerId)?.name}
-                              </p>
-                           </motion.div>
-                         )}
-                      </div>
-                    );
-                  })}
-                </div>
-               )}
-            </div>
-           )}
+                )}
+              </div>
+            )}
         </div>
         
         {/* Video Side - Only TV Mode with Video Sponsors */}

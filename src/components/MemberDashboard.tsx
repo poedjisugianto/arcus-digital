@@ -1,6 +1,6 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { ArcheryEvent, GlobalSettings, CategoryType, AppNotification, TargetType, UserRole, PromoCode } from '../types';
+import { ArcheryEvent, GlobalSettings, CategoryType, AppNotification, TargetType, UserRole, PromoCode, TournamentArcheryType } from '../types';
 import { 
   Plus, Layout, Settings, Monitor, Trash2, Clock, 
   ShieldCheck, UserCheck, CheckCircle, FileText, X, 
@@ -16,6 +16,7 @@ import ArcusLogo from './ArcusLogo';
 import AdminDashboard from './AdminDashboard';
 import { safeFormatDateTime, safeFormatDate, safeFormatTime } from '../lib/dateUtils';
 import { isSupportAccessActive, getRemainingSupportTime } from '../lib/supportAccess';
+import { useTranslation } from '../lib/i18n';
 
 interface Props {
   userName?: string;
@@ -28,7 +29,7 @@ interface Props {
   onMarkNotifRead: () => void;
   globalSettings: GlobalSettings;
   events: ArcheryEvent[];
-  onCreateEvent: (name: string, isFree?: boolean, description?: string, promoCode?: string, contactPhone?: string) => void;
+  onCreateEvent: (name: string, isFree?: boolean, description?: string, promoCode?: string, contactPhone?: string, archeryType?: TournamentArcheryType) => void;
   onCreatePractice: (name: string, isFree?: boolean, promoCode?: string) => void;
   onCreateSelfPractice: () => void;
   onManageEvent: (id: string) => void;
@@ -62,6 +63,7 @@ const getEventArcherCount = (event: ArcheryEvent) => {
 };
 
 const MemberDashboard: React.FC<Props> = ({ userName, userId, userRole, currentUser, isSuperAdmin, onGoToSuperAdmin, notifications, onMarkNotifRead, globalSettings, events, onCreateEvent, onCreatePractice, onCreateSelfPractice, onManageEvent, onViewLive, onUpdateEvent, onDeleteEvent, onRefreshData, onSyncNow, isSyncing, lastSync, onActivateEvent, onShare, onSendNotif, onLogout }) => {
+  const { t } = useTranslation();
   const [step, setStep] = useState<CreationStep>('LIST');
   const [agreed, setAgreed] = useState(false);
   const [name, setName] = useState('');
@@ -71,6 +73,7 @@ const MemberDashboard: React.FC<Props> = ({ userName, userId, userRole, currentU
   const [promoFeedback, setPromoFeedback] = useState<{ valid: boolean; message: string; isError?: boolean } | null>(null);
   const [appliedPromo, setAppliedPromo] = useState<PromoCode | null>(null);
   const [isFree, setIsFree] = useState(false);
+  const [archeryType, setArcheryType] = useState<TournamentArcheryType>('MODERN_WA');
 
   const handleCheckPromoCode = (inputVal: string) => {
     const val = inputVal.toUpperCase().trim();
@@ -281,11 +284,12 @@ const MemberDashboard: React.FC<Props> = ({ userName, userId, userRole, currentU
     setPromoFeedback(null);
     setAppliedPromo(null);
     setIsFree(false);
+    setArcheryType('MODERN_WA');
   };
 
   const handleFinalize = () => {
     if (!name.trim()) return;
-    onCreateEvent(name, isFree, description, promoCode, contactPhone);
+    onCreateEvent(name, isFree, description, promoCode, contactPhone, archeryType);
     setStep('LIST');
     setName('');
     setDescription('');
@@ -295,6 +299,7 @@ const MemberDashboard: React.FC<Props> = ({ userName, userId, userRole, currentU
     setAppliedPromo(null);
     setIsFree(false);
     setAgreed(false);
+    setArcheryType('MODERN_WA');
   };
 
   const handleFinalizePractice = () => {
@@ -494,7 +499,7 @@ const MemberDashboard: React.FC<Props> = ({ userName, userId, userRole, currentU
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-3">
-              <h2 className="text-2xl sm:text-4xl font-black font-oswald uppercase leading-none italic tracking-tighter">Halo, {userName || 'Organizer'}!</h2>
+              <h2 className="text-2xl sm:text-4xl font-black font-oswald uppercase leading-none italic tracking-tighter">{t('member.hello', { name: userName || 'Organizer' })}</h2>
               <div className="flex items-center gap-2">
                 {userRole && (
                     <div className={`px-3 py-1 rounded text-[8px] font-black uppercase tracking-[0.2em] border ${
@@ -510,7 +515,7 @@ const MemberDashboard: React.FC<Props> = ({ userName, userId, userRole, currentU
                         onClick={onGoToSuperAdmin}
                         className="px-3 py-1 bg-red-600 hover:bg-rose-600 border border-red-500/50 rounded text-[8px] font-black uppercase tracking-widest transition-all text-white font-sans flex items-center gap-1 shadow-md"
                     >
-                        PENGATURAN SYSTEM
+                        {t('member.systemSettings')}
                     </button>
                 )}
                 {onLogout && (
@@ -518,12 +523,12 @@ const MemberDashboard: React.FC<Props> = ({ userName, userId, userRole, currentU
                         onClick={onLogout}
                         className="px-3 py-1 bg-white/5 hover:bg-arcus-red border border-white/10 rounded text-[8px] font-black uppercase tracking-widest transition-all"
                     >
-                        LOGOUT
+                        {t('nav.logout').toUpperCase()}
                     </button>
                 )}
               </div>
             </div>
-            <p className="text-slate-700 mt-2 text-sm sm:text-lg font-medium tracking-tight opacity-70">Dashboard manajemen turnamen ARCUS.</p>
+            <p className="text-slate-700 mt-2 text-sm sm:text-lg font-medium tracking-tight opacity-70">{t('member.subtitle')}</p>
           </div>
         </div>
         
@@ -533,12 +538,12 @@ const MemberDashboard: React.FC<Props> = ({ userName, userId, userRole, currentU
              <div className="flex items-center gap-2">
                 <div className={`w-2 h-2 rounded-full ${isSyncing ? 'bg-orange-500 animate-pulse' : 'bg-emerald-500'}`} />
                 <span className="text-[10px] font-black uppercase tracking-widest text-slate-700">
-                  {isSyncing ? 'Syncing...' : 'Cloud Synced'}
+                  {isSyncing ? t('common.syncing') : t('member.cloudSynced')}
                 </span>
              </div>
              {lastSync && (
                <span className="text-[8px] font-bold text-slate-800 uppercase tracking-tighter">
-                 Terakhir: {safeFormatTime(lastSync)}
+                 {t('member.lastSync')}: {safeFormatTime(lastSync)}
                </span>
              )}
           </div>
@@ -579,13 +584,13 @@ const MemberDashboard: React.FC<Props> = ({ userName, userId, userRole, currentU
                 onClick={handleStartPractice}
                 className="px-5 py-3.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg font-black uppercase text-[9px] tracking-widest flex items-center justify-center gap-2 transition-all shadow-md active:scale-95 border border-teal-400/20"
               >
-                <Zap className="w-4 h-4" /> LATIHAN
+                <Zap className="w-4 h-4" /> {t('member.practiceBtn')}
               </button>
             <button 
               onClick={handleStartCreation}
               className="px-6 py-3.5 bg-arcus-red text-white rounded-lg font-black uppercase text-[9px] tracking-widest flex items-center justify-center gap-2 hover:bg-slate-900 transition-all shadow-lg active:scale-95"
             >
-              <Plus className="w-5 h-5" /> TURNAMEN BARU
+              <Plus className="w-5 h-5" /> {t('member.newTournamentBtn')}
             </button>
             <a 
               href={`https://wa.me/${(globalSettings.contactSupport || '087834193339').replace(/\D/g, '').replace(/^0/, '62')}?text=${encodeURIComponent(`Halo Superadmin ARCUS, saya ${userName || 'Penyelenggara'}. Saya membutuhkan bantuan operasional platform / sistem tournament.`)}`}
@@ -595,7 +600,7 @@ const MemberDashboard: React.FC<Props> = ({ userName, userId, userRole, currentU
               title="Hubungi Super Admin ARCUS via WhatsApp"
             >
               <MessageCircle className="w-4 h-4 text-emerald-200" />
-              <span className="hidden sm:inline">HUBUNGI SUPER ADMIN</span>
+              <span className="hidden sm:inline">{t('member.contactSuperAdmin')}</span>
               <span className="sm:hidden">SUPER ADMIN</span>
             </a>
           </div>
@@ -997,6 +1002,17 @@ const MemberDashboard: React.FC<Props> = ({ userName, userId, userRole, currentU
                         <div className="flex flex-col md:flex-row md:items-center gap-1 md:gap-3">
                           <h4 className="text-lg md:text-2xl font-black text-slate-900 uppercase font-oswald truncate italic leading-none tracking-tighter">{event.settings?.tournamentName || 'Untitled'}</h4>
                           <div className="flex flex-wrap gap-1.5 md:gap-2">
+                             {!event.settings?.isPractice && (
+                               event.settings?.archeryType === 'MODERN_WA' ? (
+                                 <span className="bg-sky-50 text-sky-800 text-[7px] font-black px-2 py-0.5 rounded uppercase tracking-widest border border-sky-200">
+                                   Modern Archery (WA)
+                                 </span>
+                               ) : (
+                                 <span className="bg-amber-50 text-amber-800 text-[7px] font-black px-2 py-0.5 rounded uppercase tracking-widest border border-amber-200">
+                                   Tradisional
+                                 </span>
+                               )
+                             )}
                              {event.settings?.isPractice && (
                                <span className="bg-teal-50 text-teal-700 text-[7px] font-black px-2 py-0.5 rounded uppercase tracking-widest border border-teal-100">Latihan</span>
                              )}
@@ -1191,7 +1207,7 @@ const MemberDashboard: React.FC<Props> = ({ userName, userId, userRole, currentU
 
       {step !== 'LIST' && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-4 animate-in fade-in duration-300">
-           <div className="bg-white w-full max-w-xl rounded-[3rem] shadow-2xl overflow-hidden animate-in zoom-in-95 duration-300">
+           <div className="bg-white w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-[3rem] shadow-2xl animate-in zoom-in-95 duration-300">
             {/* Agreement Step */}
             {step === 'AGREEMENT' && (
               <div className="p-10 space-y-8">
@@ -1221,21 +1237,87 @@ const MemberDashboard: React.FC<Props> = ({ userName, userId, userRole, currentU
 
             {/* Name Input Step (Tournament) */}
             {step === 'NAME_INPUT' && (
-              <div className="p-10 space-y-8">
+              <div className="p-8 sm:p-10 space-y-6">
                 <div className="text-center space-y-2">
-                  <h3 className="text-3xl font-black font-oswald uppercase italic">Nama Turnamen</h3>
-                  <p className="text-slate-700 font-medium italic">Berikan nama resmi untuk event Anda</p>
+                  <h3 className="text-3xl font-black font-oswald uppercase italic">Buat Turnamen Baru</h3>
+                  <p className="text-slate-700 font-medium italic">Pilih jenis panahan &amp; isi detail turnamen Anda</p>
                 </div>
                 <div className="space-y-6">
+                  {/* Pilihan Jenis Panahan Turnamen */}
+                  <div className="space-y-2.5">
+                    <label className="text-[10px] font-black text-slate-700 uppercase tracking-widest px-2 block">
+                      1. Pilih Jenis Panahan Turnamen
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setArcheryType('MODERN_WA')}
+                        className={`p-4 rounded-2xl border-2 text-left transition-all flex flex-col justify-between gap-2 ${
+                          archeryType === 'MODERN_WA'
+                            ? 'border-sky-600 bg-sky-50/70 shadow-md ring-2 ring-sky-200'
+                            : 'border-slate-200 bg-slate-50/60 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-black uppercase tracking-wider text-sky-800 bg-sky-100 px-2 py-0.5 rounded border border-sky-200">
+                            World Archery
+                          </span>
+                          <span className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                            archeryType === 'MODERN_WA' ? 'border-sky-600 bg-sky-600 text-white' : 'border-slate-300'
+                          }`}>
+                            {archeryType === 'MODERN_WA' && <Check className="w-2.5 h-2.5" />}
+                          </span>
+                        </div>
+                        <div>
+                          <p className="font-black font-oswald text-lg uppercase italic text-slate-900 leading-tight">
+                            1. Modern Archery
+                          </p>
+                          <p className="text-[10.5px] font-medium text-slate-700 mt-1 leading-relaxed">
+                            Peraturan resmi <strong>World Archery</strong> terkunci otomatis (Set System/Compound, Shoot-Off, Bracket WA). Divisi Recurve, Compound, Barebow, Nasional, Individu &amp; Beregu/Mixed Team. Jarak fleksibel (Outdoor/Indoor).
+                          </p>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setArcheryType('TRADITIONAL')}
+                        className={`p-4 rounded-2xl border-2 text-left transition-all flex flex-col justify-between gap-2 ${
+                          archeryType === 'TRADITIONAL'
+                            ? 'border-arcus-red bg-red-50/50 shadow-md ring-2 ring-red-100'
+                            : 'border-slate-200 bg-slate-50/60 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 bg-amber-100 px-2 py-0.5 rounded border border-amber-200">
+                            Fleksibel
+                          </span>
+                          <span className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                            archeryType === 'TRADITIONAL' ? 'border-arcus-red bg-arcus-red text-white' : 'border-slate-300'
+                          }`}>
+                            {archeryType === 'TRADITIONAL' && <Check className="w-2.5 h-2.5" />}
+                          </span>
+                        </div>
+                        <div>
+                          <p className="font-black font-oswald text-lg uppercase italic text-slate-900 leading-tight">
+                            2. Tradisional Archery
+                          </p>
+                          <p className="text-[10.5px] font-medium text-slate-700 mt-1 leading-relaxed">
+                            Pengaturan bebas &amp; fleksibel sesuai kebutuhan lomba tradisional (Target Puta, 6-Ring, Mega Mendung, Penyaringan Bertahap, Countback / Shoot-Off).
+                          </p>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="space-y-2">
-                    <label className="text-[10px] font-black text-slate-700 uppercase tracking-widest px-4">Nama Event</label>
+                    <label className="text-[10px] font-black text-slate-700 uppercase tracking-widest px-4">2. Nama Event</label>
                     <input 
                       autoFocus
                       type="text" 
                       placeholder="Contoh: ARCHERY OPEN 2024" 
                       value={name}
                       onChange={e => setName(e.target.value)}
-                      className="w-full p-6 bg-slate-50 border-2 border-slate-100 rounded-3xl text-xl font-black font-oswald italic uppercase outline-none focus:border-arcus-red transition-all"
+                      className="w-full p-5 bg-slate-50 border-2 border-slate-100 rounded-3xl text-xl font-black font-oswald italic uppercase outline-none focus:border-arcus-red transition-all"
                     />
                   </div>
 
@@ -1368,7 +1450,9 @@ const MemberDashboard: React.FC<Props> = ({ userName, userId, userRole, currentU
                 </div>
                 <div className="text-center space-y-2">
                   <h3 className="text-3xl font-black font-oswald uppercase italic">Siap Meluncur?</h3>
-                  <p className="text-slate-700 font-medium px-4">Event <strong>"{name}"</strong> akan segera dibuat. Anda dapat mengatur kategori dan bantalan setelah ini.</p>
+                  <p className="text-slate-700 font-medium px-4">
+                    Event <strong>"{name}"</strong> ({archeryType === 'MODERN_WA' ? 'Modern Archery - World Archery' : 'Tradisional Archery'}) akan segera dibuat. Anda dapat mengatur divisi, kategori, dan bantalan setelah ini.
+                  </p>
                 </div>
                 <div className="flex gap-4">
                   <button onClick={() => setStep('NAME_INPUT')} className="flex-1 py-4 bg-slate-100 text-slate-800 rounded-2xl font-black uppercase text-[10px]">Cek Lagi</button>

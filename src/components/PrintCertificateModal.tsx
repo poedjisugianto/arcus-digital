@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { ArcheryEvent, CategoryType, Archer, Match, TournamentSettings, CertificateConfig, CertificateTemplateStyle, CertificateSignatory } from '../types';
-import { CATEGORY_LABELS } from '../constants';
+import { CATEGORY_LABELS, getCategoryDisplayName, sortCategoriesByAge } from '../constants';
 import { resolveGoogleDriveUrl, uploadImageAsset } from '../lib/photoService';
 import { toast } from 'sonner';
 
@@ -438,8 +438,16 @@ export default function PrintCertificateModal({
     const archers = event.archers || [];
     const scores = event.scores || [];
     const matchesObj = event.matches || {};
+    const availableCertCats = sortCategoriesByAge(
+      Array.from(new Set([
+        ...Object.keys(CATEGORY_LABELS),
+        ...Object.keys(event.settings?.categoryConfigs || {}),
+        ...archers.map(a => a.category)
+      ].filter((c): c is string => Boolean(c) && c !== CategoryType.OFFICIAL))),
+      event.settings?.categoryConfigs
+    );
     const categoriesToProcess: CategoryType[] = selectedCategory === 'ALL' 
-      ? (Object.keys(CATEGORY_LABELS) as CategoryType[]).filter(c => archers.some(a => a.category === c))
+      ? (availableCertCats as CategoryType[]).filter(c => archers.some(a => a.category === c))
       : [selectedCategory];
 
     const resultList: CertificateRecipient[] = [];
@@ -1372,9 +1380,16 @@ export default function PrintCertificateModal({
                   className="w-full bg-slate-900 border border-white/15 rounded-xl px-3 py-2.5 text-xs font-bold text-white focus:ring-2 focus:ring-amber-400 focus:outline-hidden"
                 >
                   <option value="ALL">🌟 SEMUA KATEGORI (CETAK BATCH)</option>
-                  {(Object.keys(CATEGORY_LABELS) as CategoryType[]).map(cat => (
+                  {sortCategoriesByAge(
+                    Array.from(new Set([
+                      ...Object.keys(event.settings?.categoryConfigs || {}),
+                      ...Object.keys(CATEGORY_LABELS),
+                      ...(event.archers || []).map(a => a.category)
+                    ].filter((c): c is string => Boolean(c) && c !== CategoryType.OFFICIAL))),
+                    event.settings?.categoryConfigs
+                  ).map(cat => (
                     <option key={cat} value={cat}>
-                      {CATEGORY_LABELS[cat]}
+                      {getCategoryDisplayName(cat, event.settings?.categoryConfigs)}
                     </option>
                   ))}
                 </select>

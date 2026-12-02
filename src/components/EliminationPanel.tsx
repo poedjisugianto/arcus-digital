@@ -1,16 +1,24 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { ArcheryEvent, CategoryType, Match, Archer, TargetType, BracketPairingSystem } from '../types';
-import { CATEGORY_LABELS } from '../constants';
+import { CATEGORY_LABELS, getCategoryDisplayName, sortCategoriesByAge } from '../constants';
 import { findCategoryConfig } from '../lib/firestoreUtils';
 import {
+  buildAutoTeamsFromQualification,
   buildRankedArchersForElimination,
   getSeedPairsForSize,
+  resolveBracketAutoByes,
   syncMatchesWithRankedArchers
 } from '../lib/bracketSeeding';
-import { Trophy, GitBranch, User, Save, RefreshCw, ChevronRight, Swords, ArrowLeft, Trash2, Settings2, Zap, Medal, Plus, Minus, Check, FileText, X, AlertTriangle, Bell, Volume2, Target, BarChart3, ListOrdered, Award, Scale, Printer, Sliders, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
+import {
+  getSetSystemTargetPoints,
+  isModernWACategory,
+  isTeamCategory
+} from '../lib/worldArcheryPresets';
+import { Trophy, GitBranch, User, Save, RefreshCw, ChevronRight, Swords, ArrowLeft, Trash2, Settings2, Zap, Medal, Plus, Minus, Check, FileText, X, AlertTriangle, Bell, Volume2, Target, BarChart3, ListOrdered, Award, Scale, Printer, Sliders, ZoomIn, ZoomOut, Maximize2, Shield } from 'lucide-react';
 import { playShootOffAlarm, playVictorySound } from '../lib/soundAlarm';
 import PrintRoundReportModal from './PrintRoundReportModal';
 import PrintEliminationSheetsModal from './PrintEliminationSheetsModal';
+import { useTranslation } from '../lib/i18n';
 
 interface Props {
   event: ArcheryEvent;
@@ -19,17 +27,31 @@ interface Props {
 }
 
 const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) => {
+  const { t, lang } = useTranslation();
   const eventCategories = useMemo(() => {
     if (event.settings?.categoryConfigs && Object.keys(event.settings.categoryConfigs).length > 0) {
-      return Object.keys(event.settings.categoryConfigs).filter(c => c !== CategoryType.OFFICIAL);
+      return sortCategoriesByAge(
+        Object.keys(event.settings.categoryConfigs).filter(c => c !== CategoryType.OFFICIAL),
+        event.settings?.categoryConfigs
+      );
     }
-    return (Object.keys(CategoryType) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL);
+    return sortCategoriesByAge(
+      (Object.keys(CategoryType) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL),
+      event.settings?.categoryConfigs
+    );
   }, [event.settings?.categoryConfigs]);
 
   const [activeCategory, setActiveCategory] = useState<CategoryType | string>(() => {
     const saved = localStorage.getItem(`elim_cat_${event.id}`);
-    return (saved as CategoryType) || CategoryType.ADULT_PUTRA;
+    if (saved && eventCategories.includes(saved)) return saved;
+    return eventCategories[0] || CategoryType.ADULT_PUTRA;
   });
+
+  useEffect(() => {
+    if (eventCategories.length > 0 && !eventCategories.includes(activeCategory as any)) {
+      setActiveCategory(eventCategories[0]);
+    }
+  }, [eventCategories, activeCategory]);
   const [showSavedFlag, setShowSavedFlag] = useState(false);
   const [flagMessage, setFlagMessage] = useState('');
   const [activeShootOffMatchId, setActiveShootOffMatchId] = useState<string | null>(null);
@@ -72,17 +94,21 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
 
   const [tieBreakTab, setTieBreakTab] = useState<Record<string, 'SHOOT_OFF' | 'COUNTBACK'>>({});
   const config = findCategoryConfig(activeCategory, event.settings?.categoryConfigs);
-  const defaultTieBreak = config?.tieBreakMethod === 'COUNTBACK' ? 'COUNTBACK' : 'SHOOT_OFF';
+  const isModernCategory = isModernWACategory(String(activeCategory), config, event.settings?.archeryType);
+  const isModernCountbackDisabled = isModernCategory || config?.tieBreakMethod === 'SHOOT_OFF';
+  const isSetSystem = config?.scoringSystem === 'SET_SYSTEM';
+  const setTargetPoints = getSetSystemTargetPoints(String(activeCategory), config);
+  const defaultTieBreak = (!isModernCountbackDisabled && config?.tieBreakMethod === 'COUNTBACK') ? 'COUNTBACK' : 'SHOOT_OFF';
   const [modalTieBreakTab, setModalTieBreakTab] = useState<'SHOOT_OFF' | 'COUNTBACK'>('SHOOT_OFF');
 
   // Update default tab when activeCategory / config changes
   useEffect(() => {
-    if (config?.tieBreakMethod === 'COUNTBACK') {
+    if (!isModernCountbackDisabled && config?.tieBreakMethod === 'COUNTBACK') {
       setModalTieBreakTab('COUNTBACK');
     } else {
       setModalTieBreakTab('SHOOT_OFF');
     }
-  }, [config?.tieBreakMethod, activeCategory]);
+  }, [config?.tieBreakMethod, activeCategory, isModernCountbackDisabled]);
 
   // Persist active category
   useEffect(() => {
@@ -125,13 +151,33 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
     setTimeout(() => setShowSavedFlag(false), 3000);
   };
 
-  const archersInCategory = useMemo(() => {
+  const manualArchersInCategory = useMemo(() => {
     return (event.archers || []).filter(a => a.category === activeCategory);
   }, [event.archers, activeCategory]);
 
+  const isAutoTeamCategory =
+    manualArchersInCategory.length === 0 &&
+    isTeamCategory(String(activeCategory), config) &&
+    (config?.waTeamSource === 'AUTO_CLUB' || config?.waTeamSource === 'AUTO_REGION');
+
+  const autoRankedTeams = useMemo(() => {
+    if (!isAutoTeamCategory) return [];
+    return buildAutoTeamsFromQualification(
+      String(activeCategory),
+      config,
+      event.archers || [],
+      event.scores || []
+    );
+  }, [isAutoTeamCategory, activeCategory, config, event.archers, event.scores]);
+
+  const archersInCategory = useMemo(() => {
+    return isAutoTeamCategory ? autoRankedTeams : manualArchersInCategory;
+  }, [isAutoTeamCategory, autoRankedTeams, manualArchersInCategory]);
+
   const rankedArchers = useMemo(() => {
-    return buildRankedArchersForElimination(archersInCategory, event.scores || [], config);
-  }, [archersInCategory, event.scores, config]);
+    if (isAutoTeamCategory) return autoRankedTeams;
+    return buildRankedArchersForElimination(manualArchersInCategory, event.scores || [], config);
+  }, [isAutoTeamCategory, autoRankedTeams, manualArchersInCategory, event.scores, config]);
 
   // Sinkronisasi otomatis slot seed (seedRankA/seedRankB) dengan ranking atlet terbaru saat skor kualifikasi masuk
   const lastAutoSyncSignatureRef = useRef<string>('');
@@ -218,8 +264,8 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
     const newMatches: Match[] = [];
     let currentRoundSize = size;
     const catConfig = findCategoryConfig(activeCategory, event.settings?.categoryConfigs);
-    const numEnds = catConfig?.matchEnds || 5;
-    const effectivePairingSystem: BracketPairingSystem = size === 4 ? pairingSystem : 'WORLD_ARCHERY';
+    const numEnds = catConfig?.matchEnds || (isTeamCategory(String(activeCategory), catConfig) ? 4 : 5);
+    const effectivePairingSystem: BracketPairingSystem = (!isModernCategory && size === 4) ? pairingSystem : 'WORLD_ARCHERY';
     
     while (currentRoundSize >= 2) {
       const numMatchesInRound = currentRoundSize / 2;
@@ -233,6 +279,9 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
           scoreB: 0,
           endsA: Array(numEnds).fill(0),
           endsB: Array(numEnds).fill(0),
+          ...(catConfig?.scoringSystem === 'SET_SYSTEM'
+            ? { arrowSumsA: Array(numEnds).fill(0), arrowSumsB: Array(numEnds).fill(0) }
+            : {}),
           winnerId: undefined,
           round: currentRoundSize.toString(),
           matchNo: i,
@@ -252,6 +301,9 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
       scoreB: 0,
       endsA: Array(numEnds).fill(0),
       endsB: Array(numEnds).fill(0),
+      ...(catConfig?.scoringSystem === 'SET_SYSTEM'
+        ? { arrowSumsA: Array(numEnds).fill(0), arrowSumsB: Array(numEnds).fill(0) }
+        : {}),
       winnerId: undefined,
       round: "1", 
       matchNo: 1,
@@ -273,15 +325,20 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
         m.archerBId = scoredArchers[seedB - 1]?.id;
       }
 
+      const finalMatches =
+        scoredArchers.length > 0 && (isModernCategory || scoredArchers.length < size)
+          ? resolveBracketAutoByes(newMatches, String(activeCategory))
+          : newMatches;
+
       const modeLabel =
-        size === 4 && effectivePairingSystem === 'TOP4_1V2_3V4'
+        !isModernCategory && size === 4 && effectivePairingSystem === 'TOP4_1V2_3V4'
           ? 'Custom 4 Besar (#1v#2 & #3v#4)'
           : 'World Archery';
-      onUpdateMatches({ ...event.matches, [activeCategory]: newMatches });
+      onUpdateMatches({ ...event.matches, [activeCategory]: finalMatches });
       triggerFlag(
         scoredArchers.length === 0
           ? `Bagan ${size} Besar (${modeLabel}) Disiapkan! Nama atlet akan terisi otomatis saat skor masuk.`
-          : `Bagan ${size} Besar (${modeLabel}) Berhasil Dibuat`
+          : `Bagan ${size} Besar (${modeLabel}) Berhasil Dibuat${scoredArchers.length < size ? ' (BYE otomatis diselesaikan)' : ''}`
       );
       return;
     }
@@ -509,7 +566,11 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
       playShootOffAlarm();
       updateMatch(match.id, { isShootOff: true });
       setActiveShootOffMatchId(match.id);
-      triggerFlag("Skor Seri! Silakan Pilih Metode: Shoot-Off atau Jumlah Poin (Countback 6/5)");
+      triggerFlag(
+        isModernCountbackDisabled
+          ? "Skor Seri! Wajib lakukan Shoot-Off (Standar World Archery)."
+          : "Skor Seri! Silakan Pilih Metode: Shoot-Off atau Jumlah Poin (Countback 6/5)"
+      );
       return;
     }
     const winnerId = match.scoreA > match.scoreB ? match.archerAId : match.archerBId;
@@ -577,10 +638,10 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
             </div>
             <div>
               <h3 className="text-base sm:text-lg font-black font-oswald uppercase italic tracking-wide">
-                PERINGATAN SHOOT-OFF ({tiedMatches.length} Match Imbang)
+                {t('elim.warningTitle', { count: tiedMatches.length })}
               </h3>
               <p className="text-[11px] sm:text-xs font-bold text-white/90">
-                Ditemukan nilai seri pada babak aduan! Wajib lakukan 1 tembakan Shoot-Off untuk penentuan pemenang.
+                {t('elim.warningDesc')}
               </p>
             </div>
           </div>
@@ -589,7 +650,7 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
               onClick={() => playShootOffAlarm()}
               className="px-4 py-2.5 bg-white text-orange-700 hover:bg-orange-50 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 shadow-lg active:scale-95 transition-all"
             >
-              <Volume2 className="w-4 h-4" /> Bunyikan Alarm
+              <Volume2 className="w-4 h-4" /> {t('elim.alarmBtn')}
             </button>
           </div>
         </div>
@@ -602,14 +663,19 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
             <ArrowLeft className="w-5 h-5 text-slate-800" />
           </button>
           <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-xl font-black font-oswald uppercase italic leading-none">Manajemen Bagan Eliminasi &amp; Shoot-Off</h2>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-xl font-black font-oswald uppercase italic leading-none">{t('elim.title')}</h2>
               {tiedMatches.length > 0 && (
                 <span className="px-2.5 py-1 bg-amber-100 text-amber-800 text-[9px] font-black uppercase tracking-wider rounded-lg border border-amber-300">
                   {tiedMatches.length} Shoot-Off
                 </span>
               )}
-              {config?.tournamentFlowMode === 'DIRECT_SHOOT_OFF' ? (
+              {isModernCategory ? (
+                <span className="px-2.5 py-1 bg-blue-900 text-white text-[9px] font-black uppercase tracking-wider rounded-lg shadow-sm flex items-center gap-1">
+                  <Shield className="w-3 h-3 text-amber-400" />
+                  World Archery ({isSetSystem ? `Set System Target ${setTargetPoints}` : 'Akumulasi Skor'})
+                </span>
+              ) : config?.tournamentFlowMode === 'DIRECT_SHOOT_OFF' ? (
                 <span className="px-2.5 py-1 bg-amber-500 text-slate-950 text-[9px] font-black uppercase tracking-wider rounded-lg shadow-sm">
                   Mode: Shoot-Off Sejak Eliminasi
                 </span>
@@ -620,41 +686,43 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
               )}
             </div>
             <p className="text-[10px] font-bold text-slate-600 uppercase tracking-widest mt-1">
-              {config?.tournamentFlowMode === 'DIRECT_SHOOT_OFF' 
-                ? 'Sistem Gugur Langsung: Seri di babak eliminasi diselesaikan dengan 1 Panah Shoot-Off'
-                : 'Sistem Peringkat Poin: Seri di kualifikasi dihitung Countback; Shoot-Off aktif di babak aduan'}
+              {isModernCategory
+                ? `Aturan Baku World Archery: ${isSetSystem ? `Set Poin 2-1-0 s/d ${setTargetPoints} Poin` : 'Akumulasi Total Skor 5 End'} • Seri Wajib ${config?.shootOffArrows || 1} Panah Shoot-Off`
+                : config?.tournamentFlowMode === 'DIRECT_SHOOT_OFF' 
+                  ? 'Sistem Gugur Langsung: Seri di babak eliminasi diselesaikan dengan 1 Panah Shoot-Off'
+                  : 'Sistem Peringkat Poin: Seri di kualifikasi dihitung Countback; Shoot-Off aktif di babak aduan'}
             </p>
           </div>
         </div>
         
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap justify-end">
           <button
             onClick={() => {
               setPrintMatchId(undefined);
               setShowEliminationPrintModal(true);
             }}
             className="px-4 py-2.5 bg-gradient-to-r from-purple-700 to-indigo-800 hover:brightness-110 text-white rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-md shadow-purple-900/20 active:scale-95 transition-all whitespace-nowrap"
-            title="Cetak Lembar Skoring Aduan Fisik untuk Wasit & Scorer di Lapangan"
+            title={t('elim.sheetsBtn')}
           >
             <Swords className="w-3.5 h-3.5" />
-            <span>Lembar Aduan Fisik</span>
+            <span>{t('elim.sheetsBtn')}</span>
           </button>
 
           <button
             onClick={() => setShowPrintModal(true)}
             className="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-md shadow-red-600/20 active:scale-95 transition-all whitespace-nowrap"
-            title="Cetak & Laporan Data Master Skor Babak & Penyaringan"
+            title={t('elim.printReportBtn')}
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>Cetak Laporan Resmi</span>
+            <span>{t('elim.printReportBtn')}</span>
           </button>
           
           <div className="flex gap-2 bg-slate-100 p-1.5 rounded-xl border overflow-x-auto max-w-full no-scrollbar">
-            {(Object.keys(CategoryType) as CategoryType[]).map(cat => (
+            {eventCategories.map(cat => (
               <button key={cat} onClick={() => setActiveCategory(cat)}
                 className={`px-5 py-2.5 rounded-lg text-[10px] font-black uppercase transition-all whitespace-nowrap ${activeCategory === cat ? 'bg-purple-600 text-white shadow-lg' : 'bg-white text-slate-700 border border-slate-100'}`}
               >
-                {(cat || '').replace('ADULT_', '').replace('_', ' ')}
+                {getCategoryDisplayName(cat, event.settings?.categoryConfigs, lang)}
               </button>
             ))}
           </div>
@@ -673,6 +741,22 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
             </p>
 
             {/* Pilihan Sistem Pairing 4 Besar vs World Archery */}
+            {isModernCategory ? (
+              <div className="p-5 bg-blue-50/80 rounded-[2rem] border-2 border-blue-200 text-left space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <p className="text-[11px] font-black uppercase text-blue-950 tracking-wider flex items-center gap-1.5">
+                    <Shield className="w-4 h-4 text-blue-600" />
+                    Regulasi Terkunci: Bagan Standar World Archery
+                  </p>
+                  <span className="px-2.5 py-0.5 bg-blue-900 text-white rounded text-[9px] font-black uppercase">
+                    {isSetSystem ? `Set System • Target ${setTargetPoints} Poin` : 'Cumulative Total Score'}
+                  </span>
+                </div>
+                <p className="text-[11px] font-semibold text-blue-900/90 leading-relaxed">
+                  Pairing mengikuti urutan resmi World Archery (#1 vs terbawah di setiap sisi bagan), peserta ganjil mendapat Auto-BYE otomatis ke babak berikutnya, dan hasil seri diselesaikan dengan {config?.shootOffArrows || 1} panah Shoot-Off + Closest-to-Center.
+                </p>
+              </div>
+            ) : (
             <div className="p-5 bg-purple-50/70 rounded-[2rem] border-2 border-purple-200/80 text-left space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -738,6 +822,7 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                 </button>
               </div>
             </div>
+            )}
             
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
               <div className="p-6 bg-slate-50 rounded-[2rem] border border-slate-100 space-y-4">
@@ -753,7 +838,7 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                     const isRecommended = config?.h2hStartSize === s;
                     const subHint =
                       s === 4
-                        ? (pairingSystem === 'TOP4_1V2_3V4' ? '#1v#2 | #3v#4' : '#1v#4 | #3v#2')
+                        ? (!isModernCategory && pairingSystem === 'TOP4_1V2_3V4' ? '#1v#2 | #3v#4' : '#1v#4 | #3v#2')
                         : (s === 8 ? 'Quarter (WA)' : s === 16 ? '1/8 (WA)' : s === 32 ? '1/16 (WA)' : '1/32 (WA)');
                     return (
                       <button 
@@ -792,10 +877,10 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
           {/* Winners / Podium Section */}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             {[
-              { label: 'Juara 1', archer: winners.juara1, color: 'text-yellow-500 bg-yellow-50 border-yellow-200 shadow-yellow-100' },
-              { label: 'Juara 2', archer: winners.juara2, color: 'text-slate-800 bg-slate-50 border-slate-200' },
-              { label: 'Juara 3', archer: winners.juara3, color: 'text-orange-500 bg-orange-50 border-orange-200' },
-              { label: 'Juara 4', archer: winners.juara4, color: 'text-slate-700 bg-white border-slate-100' }
+              { label: t('elim.rank1'), archer: winners.juara1, color: 'text-yellow-500 bg-yellow-50 border-yellow-200 shadow-yellow-100' },
+              { label: t('elim.rank2'), archer: winners.juara2, color: 'text-slate-800 bg-slate-50 border-slate-200' },
+              { label: t('elim.rank3'), archer: winners.juara3, color: 'text-orange-500 bg-orange-50 border-orange-200' },
+              { label: t('elim.rank4'), archer: winners.juara4, color: 'text-slate-700 bg-white border-slate-100' }
             ].map((p, i) => (
               <div key={i} className={`p-6 rounded-[2rem] border-2 ${p.color} text-center space-y-2 relative overflow-hidden shadow-sm`}>
                 <Medal className="w-8 h-8 mx-auto opacity-20" />
@@ -826,7 +911,7 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                  </span>
                </div>
 
-               {canModifyTop4Pairing && (
+               {canModifyTop4Pairing && !isModernCategory && (
                  <button
                    type="button"
                    onClick={() =>
@@ -854,7 +939,7 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                    title="Sinkronkan ulang nama atlet dari hasil ranking terbaru (untuk match yang belum dimulai)"
                  >
                    <RefreshCw className="w-3 h-3" />
-                   <span>Sinkronkan Peringkat</span>
+                   <span>{t('elim.syncSeeds')}</span>
                  </button>
                )}
 
@@ -868,7 +953,7 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                  title="Cetak Lembar Skoring Aduan Fisik untuk Lapangan"
                >
                  <Swords className="w-3.5 h-3.5" />
-                 <span>Cetak Lembar Aduan Lapangan</span>
+                 <span>{t('elim.sheetsBtn')}</span>
                </button>
              </div>
              
@@ -884,7 +969,7 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                  title="Perkecil ukuran kartu bagan agar muat banyak di layar monitor PC"
                >
                  <Sliders className="w-3.5 h-3.5" />
-                 <span>{isCompact ? 'Mode Ringkas: ON' : 'Mode Ringkas'}</span>
+                 <span>{isCompact ? `${t('elim.compactMode')}: ON` : t('elim.compactMode')}</span>
                </button>
 
                {/* Zoom Controller */}
@@ -939,7 +1024,7 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                  title="Hapus dan reset seluruh bagan kategori ini"
                >
                  <Trash2 className="w-3.5 h-3.5" />
-                 <span>Reset Bagan</span>
+                 <span>{t('elim.resetBracket')}</span>
                </button>
              </div>
           </div>
@@ -964,7 +1049,9 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                     const isShootOffActive = isTied || match.isShootOff;
                     const hasShootOffRecord = match.tieBreakMethod === 'SHOOT_OFF' || match.isShootOff || match.shootOffA !== undefined || match.shootOffB !== undefined;
                     const hasCountbackRecord = match.tieBreakMethod === 'COUNTBACK' || (match.tieBreakWinnerReason && match.tieBreakWinnerReason.includes('Jumlah Angka'));
-                    const currentTab = tieBreakTab[match.id] || (hasCountbackRecord ? 'COUNTBACK' : hasShootOffRecord ? 'SHOOT_OFF' : defaultTieBreak);
+                    const currentTab = isModernCountbackDisabled
+                      ? 'SHOOT_OFF'
+                      : (tieBreakTab[match.id] || (hasCountbackRecord ? 'COUNTBACK' : hasShootOffRecord ? 'SHOOT_OFF' : defaultTieBreak));
                     const statsA = getArcherStats(match.archerAId);
                     const statsB = getArcherStats(match.archerBId);
                     const sixA = match.countback6_A !== undefined ? match.countback6_A : statsA.sixes;
@@ -1026,13 +1113,17 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                             <div className="bg-amber-50 border-b border-amber-200 px-6 py-2.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                               <div className="flex items-center gap-2 text-amber-900 text-[10px] font-black">
                                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                                <span>SKOR SERI ({match.scoreA} - {match.scoreB})! Pilih Shoot-Off atau Countback (6/5)</span>
+                                <span>
+                                  {isModernCountbackDisabled
+                                    ? `SKOR SERI (${match.scoreA} - ${match.scoreB})! Wajib ${config?.shootOffArrows || 1} Panah Shoot-Off (Standar WA)`
+                                    : `SKOR SERI (${match.scoreA} - ${match.scoreB})! Pilih Shoot-Off atau Countback (6/5)`}
+                                </span>
                               </div>
                               <button
                                 onClick={() => setActiveShootOffMatchId(activeShootOffMatchId === match.id ? null : match.id)}
                                 className="text-[9px] font-black uppercase px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg shadow-sm transition-all shrink-0"
                               >
-                                {activeShootOffMatchId === match.id ? 'Tutup Panel Tie-Break' : 'Pilih Metode Penentu'}
+                                {activeShootOffMatchId === match.id ? 'Tutup Panel Tie-Break' : isModernCountbackDisabled ? 'Input Shoot-Off' : 'Pilih Metode Penentu'}
                               </button>
                             </div>
                           )}
@@ -1195,28 +1286,30 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                           {(isTied || activeShootOffMatchId === match.id || hasShootOffRecord || hasCountbackRecord) && (
                             <div className="bg-amber-50/70 p-5 border-t border-amber-200 space-y-4">
                               {/* Option Tab Switcher */}
-                              <div className="flex bg-slate-200/80 p-1 rounded-2xl gap-1">
-                                <button
-                                  onClick={() => setTieBreakTab(prev => ({ ...prev, [match.id]: 'SHOOT_OFF' }))}
-                                  className={`flex-1 py-2 px-3 rounded-xl text-[9px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
-                                    currentTab === 'SHOOT_OFF'
-                                      ? 'bg-amber-500 text-slate-950 font-black shadow-md'
-                                      : 'bg-transparent text-slate-700 hover:text-slate-950'
-                                  }`}
-                                >
-                                  <Target className="w-3.5 h-3.5" /> Opsi 1: Shoot-Off (1 Panah)
-                                </button>
-                                <button
-                                  onClick={() => setTieBreakTab(prev => ({ ...prev, [match.id]: 'COUNTBACK' }))}
-                                  className={`flex-1 py-2 px-3 rounded-xl text-[9px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
-                                    currentTab === 'COUNTBACK'
-                                      ? 'bg-emerald-600 text-white font-black shadow-md'
-                                      : 'bg-transparent text-slate-700 hover:text-slate-950'
-                                  }`}
-                                >
-                                  <BarChart3 className="w-3.5 h-3.5" /> Opsi 2: Jumlah Poin (6 &amp; 5)
-                                </button>
-                              </div>
+                              {!isModernCountbackDisabled && (
+                                <div className="flex bg-slate-200/80 p-1 rounded-2xl gap-1">
+                                  <button
+                                    onClick={() => setTieBreakTab(prev => ({ ...prev, [match.id]: 'SHOOT_OFF' }))}
+                                    className={`flex-1 py-2 px-3 rounded-xl text-[9px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
+                                      currentTab === 'SHOOT_OFF'
+                                        ? 'bg-amber-500 text-slate-950 font-black shadow-md'
+                                        : 'bg-transparent text-slate-700 hover:text-slate-950'
+                                    }`}
+                                  >
+                                    <Target className="w-3.5 h-3.5" /> Opsi 1: Shoot-Off (1 Panah)
+                                  </button>
+                                  <button
+                                    onClick={() => setTieBreakTab(prev => ({ ...prev, [match.id]: 'COUNTBACK' }))}
+                                    className={`flex-1 py-2 px-3 rounded-xl text-[9px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
+                                      currentTab === 'COUNTBACK'
+                                        ? 'bg-emerald-600 text-white font-black shadow-md'
+                                        : 'bg-transparent text-slate-700 hover:text-slate-950'
+                                    }`}
+                                  >
+                                    <BarChart3 className="w-3.5 h-3.5" /> Opsi 2: Jumlah Poin (6 &amp; 5)
+                                  </button>
+                                </div>
+                              )}
 
                               {/* TAB 1: SHOOT-OFF (1 ARROW) */}
                               {currentTab === 'SHOOT_OFF' ? (
@@ -1484,9 +1577,44 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
         const mFiveB = m.countback5_B !== undefined ? m.countback5_B : sB.fives;
         const mTotA = m.countbackTotal_A !== undefined ? m.countbackTotal_A : sA.total;
         const mTotB = m.countbackTotal_B !== undefined ? m.countbackTotal_B : sB.total;
-        const targetEndsCount = Math.max(config?.matchEnds || 5, m.endsA?.length || 0, m.endsB?.length || 0);
+        const targetEndsCount = Math.max(config?.matchEnds || (isTeamCategory(String(activeCategory), config) ? 4 : 5), m.endsA?.length || 0, m.endsB?.length || 0);
         const displayEndsA = Array.from({ length: targetEndsCount }, (_, idx) => m.endsA?.[idx] ?? 0);
         const displayEndsB = Array.from({ length: targetEndsCount }, (_, idx) => m.endsB?.[idx] ?? 0);
+        const displaySumsA = Array.from({ length: targetEndsCount }, (_, idx) => m.arrowSumsA?.[idx] ?? 0);
+        const displaySumsB = Array.from({ length: targetEndsCount }, (_, idx) => m.arrowSumsB?.[idx] ?? 0);
+
+        const handleArrowSumChange = (side: 'A' | 'B', idx: number, val: number) => {
+          const nextSumsA = [...displaySumsA];
+          const nextSumsB = [...displaySumsB];
+          if (side === 'A') nextSumsA[idx] = val;
+          else nextSumsB[idx] = val;
+
+          const nextEndsA = [...displayEndsA];
+          const nextEndsB = [...displayEndsB];
+          const sAEnd = nextSumsA[idx];
+          const sBEnd = nextSumsB[idx];
+          if (sAEnd > 0 || sBEnd > 0) {
+            if (sAEnd > sBEnd) {
+              nextEndsA[idx] = 2;
+              nextEndsB[idx] = 0;
+            } else if (sBEnd > sAEnd) {
+              nextEndsA[idx] = 0;
+              nextEndsB[idx] = 2;
+            } else {
+              nextEndsA[idx] = 1;
+              nextEndsB[idx] = 1;
+            }
+          } else {
+            nextEndsA[idx] = 0;
+            nextEndsB[idx] = 0;
+          }
+          updateMatch(m.id, {
+            arrowSumsA: nextSumsA,
+            arrowSumsB: nextSumsB,
+            endsA: nextEndsA,
+            endsB: nextEndsB
+          });
+        };
 
         return (
           <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[200] flex items-center justify-center p-4 animate-in fade-in duration-300">
@@ -1494,7 +1622,9 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
               <div className="p-6 bg-slate-900 text-white flex justify-between items-center gap-3">
                  <div>
                     <h3 className="text-lg sm:text-xl font-black font-oswald uppercase italic leading-none">Input Skor Rambahan &amp; Penentuan Tie-Break</h3>
-                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1">Match #{m.matchNo} - ID: {m.id}</p>
+                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1">
+                      Match #{m.matchNo} • {isSetSystem ? `Set System (Target ${setTargetPoints} Poin)` : 'Total Akumulasi Skor'}
+                    </p>
                  </div>
                  <div className="flex items-center gap-2">
                     <button
@@ -1513,6 +1643,50 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
               </div>
 
               <div className="flex-1 overflow-y-auto p-8 space-y-8">
+                 {isSetSystem && (
+                   <div className="p-4 bg-blue-50 border border-blue-200 rounded-2xl space-y-3">
+                     <div className="flex flex-wrap items-center justify-between gap-2">
+                       <span className="text-[10px] font-black uppercase tracking-wider text-blue-950 flex items-center gap-1.5">
+                         <Shield className="w-3.5 h-3.5 text-blue-600" />
+                         Kalkulator Set System World Archery (Target Menang: {setTargetPoints} Poin)
+                       </span>
+                       <span className="text-[9px] font-bold text-blue-800 bg-white px-2.5 py-0.5 rounded border border-blue-200">
+                         Menang End = 2 Poin • Seri = 1 Poin • Kalah = 0 Poin
+                       </span>
+                     </div>
+                     <div className="grid grid-cols-1 gap-2">
+                       <div className="grid gap-2 items-center" style={{ gridTemplateColumns: `110px repeat(${targetEndsCount}, minmax(0, 1fr))` }}>
+                         <span className="text-[10px] font-black uppercase text-purple-800 truncate">{getArcherName(m.archerAId)}</span>
+                         {displaySumsA.map((sumVal, idx) => (
+                           <input
+                             key={`sumA_${idx}`}
+                             type="number"
+                             min={0}
+                             placeholder={`R${idx + 1}`}
+                             value={sumVal || ''}
+                             onChange={(e) => handleArrowSumChange('A', idx, parseInt(e.target.value, 10) || 0)}
+                             className="w-full py-1.5 px-1 bg-white border border-blue-200 rounded-lg text-center font-black text-xs text-slate-900 focus:border-purple-600 outline-none tabular-nums"
+                           />
+                         ))}
+                       </div>
+                       <div className="grid gap-2 items-center" style={{ gridTemplateColumns: `110px repeat(${targetEndsCount}, minmax(0, 1fr))` }}>
+                         <span className="text-[10px] font-black uppercase text-slate-800 truncate">{getArcherName(m.archerBId)}</span>
+                         {displaySumsB.map((sumVal, idx) => (
+                           <input
+                             key={`sumB_${idx}`}
+                             type="number"
+                             min={0}
+                             placeholder={`R${idx + 1}`}
+                             value={sumVal || ''}
+                             onChange={(e) => handleArrowSumChange('B', idx, parseInt(e.target.value, 10) || 0)}
+                             className="w-full py-1.5 px-1 bg-white border border-blue-200 rounded-lg text-center font-black text-xs text-slate-900 focus:border-purple-600 outline-none tabular-nums"
+                           />
+                         ))}
+                       </div>
+                     </div>
+                   </div>
+                 )}
+
                  {/* Archer A */}
                  <div className="space-y-4">
                     <div className="flex items-center justify-between gap-4">
@@ -1528,7 +1702,11 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                          onClick={() => {
                            const nextA = [...displayEndsA, 0];
                            const nextB = [...displayEndsB, 0];
-                           updateMatch(m.id, { endsA: nextA, endsB: nextB });
+                           updateMatch(m.id, {
+                             endsA: nextA,
+                             endsB: nextB,
+                             ...(isSetSystem ? { arrowSumsA: [...displaySumsA, 0], arrowSumsB: [...displaySumsB, 0] } : {})
+                           });
                          }}
                          className="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1 transition-all shrink-0"
                        >
@@ -1539,7 +1717,9 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                     <div className="flex flex-wrap gap-2.5">
                        {displayEndsA.map((score, idx) => (
                           <div key={idx} className="flex-1 min-w-[65px] space-y-1.5">
-                             <p className="text-[9px] font-black text-slate-700 uppercase text-center">End {idx + 1}</p>
+                             <p className="text-[9px] font-black text-slate-700 uppercase text-center">
+                               {isSetSystem ? `Set ${idx + 1}` : `End ${idx + 1}`}
+                             </p>
                              <input 
                                 type="number" 
                                 value={score} 
@@ -1548,7 +1728,7 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                                    current[idx] = parseInt(e.target.value) || 0;
                                    updateMatch(m.id, { endsA: current });
                                 }}
-                                className="w-full p-3 bg-slate-50 border-2 border-slate-100 rounded-2xl text-center font-black text-lg focus:border-purple-600 outline-none transition-all"
+                                className="w-full p-3 bg-slate-50 border-2 border-slate-100 rounded-2xl text-center font-black text-lg focus:border-purple-600 outline-none transition-all tabular-nums"
                              />
                           </div>
                        ))}
@@ -1569,7 +1749,9 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                     <div className="flex flex-wrap gap-2.5">
                        {displayEndsB.map((score, idx) => (
                           <div key={idx} className="flex-1 min-w-[65px] space-y-1.5">
-                             <p className="text-[9px] font-black text-slate-700 uppercase text-center">End {idx + 1}</p>
+                             <p className="text-[9px] font-black text-slate-700 uppercase text-center">
+                               {isSetSystem ? `Set ${idx + 1}` : `End ${idx + 1}`}
+                             </p>
                              <input 
                                 type="number" 
                                 value={score} 
@@ -1578,7 +1760,7 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                                    current[idx] = parseInt(e.target.value) || 0;
                                    updateMatch(m.id, { endsB: current });
                                 }}
-                                className="w-full p-3 bg-slate-50 border-2 border-slate-100 rounded-2xl text-center font-black text-lg focus:border-purple-600 outline-none transition-all"
+                                className="w-full p-3 bg-slate-50 border-2 border-slate-100 rounded-2xl text-center font-black text-lg focus:border-purple-600 outline-none transition-all tabular-nums"
                              />
                           </div>
                        ))}
@@ -1587,39 +1769,45 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
 
                  {/* Dual Tie-Break Detailed Section */}
                  <div className="p-6 bg-amber-50/80 rounded-3xl border border-amber-200 space-y-4">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
                        <div className="flex items-center gap-2">
                           <AlertTriangle className="w-5 h-5 text-amber-600" />
-                          <h5 className="font-black font-oswald uppercase italic text-amber-950 text-base">Metode Penentuan Pemenang (Jika Seri)</h5>
+                          <h5 className="font-black font-oswald uppercase italic text-amber-950 text-base">
+                            {isModernCountbackDisabled ? 'Shoot-Off Penentuan Pemenang (Standar WA)' : 'Metode Penentuan Pemenang (Jika Seri)'}
+                          </h5>
                        </div>
-                       <span className="text-[9px] font-bold text-amber-800 bg-amber-200 px-2.5 py-0.5 rounded-full uppercase">Pilih Opsi 1 / Opsi 2</span>
+                       <span className="text-[9px] font-bold text-amber-800 bg-amber-200 px-2.5 py-0.5 rounded uppercase">
+                         {isModernCountbackDisabled ? `${config?.shootOffArrows || 1} Panah Shoot-Off + Closest to Center` : 'Pilih Opsi 1 / Opsi 2'}
+                       </span>
                     </div>
 
                     {/* Modal Tab Switcher */}
-                    <div className="flex bg-amber-200/60 p-1 rounded-2xl gap-1">
-                      <button
-                        onClick={() => setModalTieBreakTab('SHOOT_OFF')}
-                        className={`flex-1 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
-                          modalTieBreakTab === 'SHOOT_OFF'
-                            ? 'bg-amber-500 text-slate-950 font-black shadow-md'
-                            : 'text-amber-900 hover:text-slate-950'
-                        }`}
-                      >
-                        <Target className="w-3.5 h-3.5" /> Opsi 1: Shoot-Off (1 Panah)
-                      </button>
-                      <button
-                        onClick={() => setModalTieBreakTab('COUNTBACK')}
-                        className={`flex-1 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
-                          modalTieBreakTab === 'COUNTBACK'
-                            ? 'bg-emerald-600 text-white font-black shadow-md'
-                            : 'text-amber-900 hover:text-slate-950'
-                        }`}
-                      >
-                        <BarChart3 className="w-3.5 h-3.5" /> Opsi 2: Jumlah Poin (6 &amp; 5)
-                      </button>
-                    </div>
+                    {!isModernCountbackDisabled && (
+                      <div className="flex bg-amber-200/60 p-1 rounded-2xl gap-1">
+                        <button
+                          onClick={() => setModalTieBreakTab('SHOOT_OFF')}
+                          className={`flex-1 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
+                            modalTieBreakTab === 'SHOOT_OFF'
+                              ? 'bg-amber-500 text-slate-950 font-black shadow-md'
+                              : 'text-amber-900 hover:text-slate-950'
+                          }`}
+                        >
+                          <Target className="w-3.5 h-3.5" /> Opsi 1: Shoot-Off (1 Panah)
+                        </button>
+                        <button
+                          onClick={() => setModalTieBreakTab('COUNTBACK')}
+                          className={`flex-1 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
+                            modalTieBreakTab === 'COUNTBACK'
+                              ? 'bg-emerald-600 text-white font-black shadow-md'
+                              : 'text-amber-900 hover:text-slate-950'
+                          }`}
+                        >
+                          <BarChart3 className="w-3.5 h-3.5" /> Opsi 2: Jumlah Poin (6 &amp; 5)
+                        </button>
+                      </div>
+                    )}
 
-                    {modalTieBreakTab === 'SHOOT_OFF' ? (
+                    {(isModernCountbackDisabled || modalTieBreakTab === 'SHOOT_OFF') ? (
                       <div className="space-y-4 animate-in fade-in duration-200">
                         <div className="grid grid-cols-2 gap-4">
                            <div className="bg-white p-4 rounded-2xl border border-amber-200 space-y-3">
@@ -1781,7 +1969,7 @@ const EliminationPanel: React.FC<Props> = ({ event, onUpdateMatches, onBack }) =
                     <button 
                        onClick={() => {
                           if (m.scoreA === m.scoreB && (m.scoreA > 0 || m.scoreB > 0)) {
-                             if (modalTieBreakTab === 'COUNTBACK') {
+                             if (!isModernCountbackDisabled && modalTieBreakTab === 'COUNTBACK') {
                                handleApplyCountbackWinner(m);
                              } else {
                                handleApplyShootOffWinner(m);

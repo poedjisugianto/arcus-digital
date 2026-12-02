@@ -13,6 +13,7 @@ import {
 } from '../lib/medalStandings';
 import { exportToExcel, exportToCSV } from '../lib/excelHelper';
 import { toast } from 'sonner';
+import { useTranslation } from '../lib/i18n';
 
 interface Props {
   event: ArcheryEvent;
@@ -20,6 +21,7 @@ interface Props {
 }
 
 export default function MedalStandingsPanel({ event, onBack }: Props) {
+  const { t } = useTranslation();
   const [groupMode, setGroupMode] = useState<MedalGroupingMode>('REGION');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -197,7 +199,7 @@ export default function MedalStandingsPanel({ event, onBack }: Props) {
               <ArcusLogo className="w-8 h-8 md:w-10 md:h-10 shrink-0" />
               <div className="min-w-0">
                 <h1 className="text-sm md:text-xl font-black font-oswald uppercase italic leading-none tracking-tight text-slate-900 truncate">
-                  Klasemen Medali &amp; Juara Umum
+                  {t('medals.title')}
                 </h1>
                 <p className="text-[9px] md:text-[10px] font-black text-arcus-red uppercase tracking-widest truncate mt-0.5">
                   {tournamentName}
@@ -211,10 +213,10 @@ export default function MedalStandingsPanel({ event, onBack }: Props) {
               type="button"
               onClick={handleExportExcel}
               className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 md:px-4 py-2 rounded-xl text-[9px] md:text-[10px] font-black uppercase tracking-wider transition-all shadow-sm flex items-center gap-1.5 active:scale-95"
-              title="Ekspor Klasemen Medali & Rincian Atlet ke Excel"
+              title={t('common.exportExcel')}
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Ekspor Excel</span>
+              <span className="hidden sm:inline">{t('common.exportExcel')}</span>
             </button>
             <button
               type="button"
@@ -222,7 +224,7 @@ export default function MedalStandingsPanel({ event, onBack }: Props) {
               className="bg-slate-900 hover:bg-slate-800 text-white px-3 md:px-3.5 py-2 rounded-xl text-[9px] md:text-[10px] font-black uppercase tracking-wider transition-all shadow-sm flex items-center gap-1.5 active:scale-95"
             >
               <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">CSV</span>
+              <span className="hidden sm:inline">{t('common.csv')}</span>
             </button>
             <button
               type="button"
@@ -230,7 +232,7 @@ export default function MedalStandingsPanel({ event, onBack }: Props) {
               className="bg-arcus-red hover:bg-red-700 text-white px-3 md:px-4 py-2 rounded-xl text-[9px] md:text-[10px] font-black uppercase tracking-wider transition-all shadow-sm flex items-center gap-1.5 active:scale-95"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Cetak</span>
+              <span className="hidden sm:inline">{t('common.print')}</span>
             </button>
           </div>
         </div>

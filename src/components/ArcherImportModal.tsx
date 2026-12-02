@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Archer, ArcheryEvent, CategoryType, GlobalSettings, RegistrationStatus, TournamentSettings } from '../types';
-import { CATEGORY_LABELS } from '../constants';
+import { CATEGORY_LABELS, sortCategoriesByAge } from '../constants';
 import { 
   downloadArcherImportTemplate, 
   parseArchersFromExcel, 
@@ -59,12 +59,12 @@ export const ArcherImportModal: React.FC<ArcherImportModalProps> = ({
 
   // Available categories list
   const availableCategories = useMemo(() => {
-    return (Object.keys(CategoryType) as CategoryType[])
-      .filter(cat => cat !== CategoryType.OFFICIAL)
-      .map(cat => ({
-        key: cat,
-        label: CATEGORY_LABELS[cat] || cat
-      }));
+    return sortCategoriesByAge(
+      (Object.keys(CategoryType) as CategoryType[]).filter(cat => cat !== CategoryType.OFFICIAL)
+    ).map(cat => ({
+      key: cat,
+      label: CATEGORY_LABELS[cat] || cat
+    }));
   }, []);
 
   // Handle template download

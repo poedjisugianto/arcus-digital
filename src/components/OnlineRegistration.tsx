@@ -12,7 +12,7 @@ declare global {
     };
   }
 }
-import { CATEGORY_LABELS, getCategoryDisplayName } from '../constants';
+import { CATEGORY_LABELS, getCategoryDisplayName, sortCategoriesByAge } from '../constants';
 import { isValidDate, isEventRegistrationClosed, isEventFinished, safeFormatDateTime } from '../lib/dateUtils';
 import { 
   ArrowLeft, User, Mail, ShieldCheck, CreditCard, 
@@ -25,6 +25,8 @@ import { Barcode } from './Barcode';
 import { QRCodeSVG } from 'qrcode.react';
 import ParticipantTicketModal, { TicketParticipant } from './ParticipantTicketModal';
 import { getNextTargetSlot } from '../lib/targetAllocation';
+import { isTeamCategory, getTeamMatchFormat, getRequiredTeamRoster } from '../lib/worldArcheryPresets';
+import { useTranslation } from '../lib/i18n';
 
 interface Props {
   event: ArcheryEvent;
@@ -35,7 +37,29 @@ interface Props {
 }
 
 export default function OnlineRegistration({ event, globalSettings, onRegister, onBack, onViewParticipants }: Props) {
-  const [regMode, setRegMode] = useState<'INDIVIDUAL' | 'COLLECTIVE'>('INDIVIDUAL');
+  const { t, lang } = useTranslation();
+  const allConfiguredCategories = sortCategoriesByAge(
+    event.settings?.categoryConfigs && Object.keys(event.settings.categoryConfigs).length > 0
+      ? Object.keys(event.settings.categoryConfigs).filter(cat => cat !== CategoryType.OFFICIAL) 
+      : (Object.keys(CategoryType) as CategoryType[]).filter(cat => cat !== CategoryType.OFFICIAL),
+    event.settings?.categoryConfigs
+  );
+
+  const individualCategories = allConfiguredCategories.filter(cat => {
+    const cfg = event.settings?.categoryConfigs?.[cat];
+    return !isTeamCategory(cat, cfg);
+  });
+
+  const teamCategories = allConfiguredCategories.filter(cat => {
+    const cfg = event.settings?.categoryConfigs?.[cat];
+    return isTeamCategory(cat, cfg) && cfg?.waTeamSource !== 'AUTO_CLUB' && cfg?.waTeamSource !== 'AUTO_REGION';
+  });
+
+  const categories = individualCategories.length > 0 ? individualCategories : allConfiguredCategories;
+
+  const [regMode, setRegMode] = useState<'INDIVIDUAL' | 'COLLECTIVE' | 'TEAM'>(() =>
+    individualCategories.length === 0 && teamCategories.length > 0 ? 'TEAM' : 'INDIVIDUAL'
+  );
   const [step, setStep] = useState(1);
   const [recentRegistrations, setRecentRegistrations] = useState<ParticipantRegistration[]>([]);
   const [showInvoice, setShowInvoice] = useState(false);
@@ -80,6 +104,15 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
 
   const [collectiveMembers, setCollectiveMembers] = useState<{name: string, ktaNumber?: string, category: string, photoUrl?: string}[]>([]);
   const [newMember, setNewMember] = useState({ name: '', ktaNumber: '', category: '', photoUrl: '' });
+  const [teamFormData, setTeamFormData] = useState<{
+    category: string;
+    teamName: string;
+    members: { name: string; ktaNumber: string; gender: 'PUTRA' | 'PUTRI' }[];
+  }>({
+    category: '',
+    teamName: '',
+    members: []
+  });
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [isUploadingProof, setIsUploadingProof] = useState(false);
   const [paymentErrorDetail, setPaymentErrorDetail] = useState<{ title: string; message: string; isAuthError?: boolean } | null>(null);
@@ -207,9 +240,24 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
     }
   }, [isGatewayEnabled, globalSettings.paymentGatewayClientKey, globalSettings.paymentGatewayProvider, globalSettings.paymentGatewayIsProduction]);
 
-  const categories = event.settings?.categoryConfigs && Object.keys(event.settings.categoryConfigs).length > 0
-    ? Object.keys(event.settings.categoryConfigs).filter(cat => cat !== CategoryType.OFFICIAL) 
-    : (Object.keys(CategoryType) as CategoryType[]).filter(cat => cat !== CategoryType.OFFICIAL);
+  const handleSelectTeamCategory = (catKey: string) => {
+    if (!catKey) {
+      setTeamFormData({ category: '', teamName: '', members: [] });
+      return;
+    }
+    const cfg = event.settings?.categoryConfigs?.[catKey];
+    const fmt = getTeamMatchFormat(catKey, cfg) || 'TEAM_PUTRA';
+    const roster = getRequiredTeamRoster(fmt);
+    setTeamFormData(prev => ({
+      category: catKey,
+      teamName: prev.teamName || (formData.club ? `${formData.club} ${fmt === 'MIXED_TEAM' ? 'MIXED' : fmt === 'TEAM_PUTRA' ? 'PUTRA' : 'PUTRI'}` : ''),
+      members: roster.slots.map((s, idx) => ({
+        name: prev.members[idx]?.name || '',
+        ktaNumber: prev.members[idx]?.ktaNumber || '',
+        gender: s.gender
+      }))
+    }));
+  };
 
   useEffect(() => {
     if (categories.length > 0) {
@@ -220,7 +268,10 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
         setNewMember(prev => ({ ...prev, category: '' }));
       }
     }
-  }, [categories, formData.category, newMember.category]);
+    if (teamFormData.category && !teamCategories.includes(teamFormData.category)) {
+      setTeamFormData({ category: '', teamName: '', members: [] });
+    }
+  }, [categories, teamCategories, formData.category, newMember.category, teamFormData.category]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -293,6 +344,8 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
       name: '', ktaNumber: '', email: '', phone: '', club: '', region: '', category: '', paymentProof: '',
       paymentType: 'MANUAL', selectedPaymentMethodId: '', regType: 'ARCHER', photoUrl: ''
     });
+    setTeamFormData({ category: '', teamName: '', members: [] });
+    setCollectiveMembers([]);
     setAgreedToTerms(false);
     setStep(1);
     setActivePaymentSession(null);
@@ -370,6 +423,28 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
           }
         }
       }
+    } else if (regMode === 'TEAM') {
+      if (!teamFormData.category) {
+        toast.error("Silakan pilih nomor beregu terlebih dahulu.");
+        return;
+      }
+      if (!teamFormData.teamName.trim()) {
+        toast.error("Nama Regu / Tim wajib diisi.");
+        return;
+      }
+      const emptyMember = teamFormData.members.find(m => !m.name.trim());
+      if (emptyMember || teamFormData.members.length === 0) {
+        toast.error("Seluruh nama anggota pemanah dalam regu wajib dilengkapi.");
+        return;
+      }
+      const quota = getCategoryQuota(teamFormData.category);
+      if (quota !== undefined && quota !== null && quota > 0) {
+        const count = getCategoryRegisteredCount(teamFormData.category);
+        if (count >= quota) {
+          toast.error(`Kuota regu untuk ${getCategoryDisplayName(teamFormData.category, event.settings?.categoryConfigs)} sudah penuh (maksimal ${quota} tim).`);
+          return;
+        }
+      }
     } else {
       // Untuk kolektif, periksa kuota masing-masing kategori satu-satu
       const catCounts: Record<string, number> = {};
@@ -406,6 +481,11 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
         toast.error("Nama ini sudah terdaftar di kategori tersebut.");
         return;
       }
+    } else if (regMode === 'TEAM') {
+      if (isDuplicate(teamFormData.teamName, teamFormData.category)) {
+        toast.error(`Nama Regu "${teamFormData.teamName}" sudah terdaftar di nomor beregu tersebut.`);
+        return;
+      }
     } else {
       const duplicateMember = collectiveMembers.find(m => isDuplicate(m.name, m.category));
       if (duplicateMember) {
@@ -418,6 +498,13 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
       if (regMode === 'INDIVIDUAL' && formData.regType === 'ARCHER' && !formData.ktaNumber.trim()) {
         toast.error("Nomor KTA wajib diisi untuk atlet karena turnamen ini berstatus Event Resmi!");
         return;
+      }
+      if (regMode === 'TEAM') {
+        const missingKta = teamFormData.members.find(m => !m.ktaNumber.trim());
+        if (missingKta) {
+          toast.error(`Nomor KTA untuk anggota regu "${missingKta.name}" wajib diisi!`);
+          return;
+        }
       }
       if (regMode === 'COLLECTIVE') {
         const missingKta = collectiveMembers.find(m => m.category !== 'OFFICIAL' && (!m.ktaNumber || !m.ktaNumber.trim()));
@@ -440,7 +527,7 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
 
     const registrations: ParticipantRegistration[] = [];
     const year = new Date().getFullYear();
-    const eventName = event.settings?.tournamentName || "Kejuaraan Panahan Tradisional";
+    const eventName = event.settings?.tournamentName || "Kejuaraan Panahan";
     const words = eventName.trim().split(/\s+/);
     const abbreviation = words
       .map(word => {
@@ -465,7 +552,7 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
       const isKids = [
         CategoryType.U18_PUTRA, CategoryType.U18_PUTRI, CategoryType.U15_PUTRA, CategoryType.U15_PUTRI,
         CategoryType.U12_PUTRA, CategoryType.U12_PUTRI, CategoryType.U9_PUTRA, CategoryType.U9_PUTRI,
-      ].includes(formData.category as CategoryType);
+      ].includes(formData.category as CategoryType) || /_(U18|U15|U12|U9)_/.test(formData.category);
 
       const platformFee = isKids ? globalSettings.feeKids : globalSettings.feeAdult;
       const totalPaid = regFee;
@@ -510,6 +597,67 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
         timestamp: Date.now(),
         ...targetData
       });
+    } else if (regMode === 'TEAM') {
+      const orderNum = baseCount + 1;
+      const registrationNo = `${abbreviation}-TM-${orderNum.toString().padStart(3, '0')}`;
+      const config = event.settings?.categoryConfigs?.[teamFormData.category as CategoryType];
+      const regFee = config?.registrationFee || 0;
+      const isKids = /_(U18|U15|U12|U9)_/.test(teamFormData.category);
+      const platformFee = isKids ? globalSettings.feeKids : globalSettings.feeAdult;
+      const totalPaid = regFee;
+
+      const autoTargetConf = event.settings?.autoTargetConfig;
+      const shouldAssignTarget = autoTargetConf?.enabled && (
+        autoTargetConf.assignTrigger !== 'APPROVED_ONLY' || formData.paymentType === 'GATEWAY'
+      );
+
+      let targetData: { targetNo?: number; position?: string; wave?: number; sessionName?: string } = {};
+      if (shouldAssignTarget && teamFormData.category) {
+        const slot = getNextTargetSlot(teamFormData.category, event);
+        if (slot) {
+          targetData = {
+            targetNo: slot.targetNo,
+            position: slot.position,
+            wave: slot.wave,
+            sessionName: slot.sessionName
+          };
+        }
+      }
+
+      const cleanTeamName = teamFormData.teamName.trim().toUpperCase();
+      const ktaSummary = teamFormData.members
+        .map(m => m.ktaNumber.trim().toUpperCase())
+        .filter(Boolean)
+        .join(', ');
+
+      registrations.push({
+        id: 'reg_tm_' + Math.random().toString(36).substr(2, 9),
+        registrationNo,
+        name: cleanTeamName,
+        isTeamEntry: true,
+        teamName: cleanTeamName,
+        teamMembers: teamFormData.members.map(m => ({
+          name: m.name.trim().toUpperCase(),
+          ktaNumber: m.ktaNumber.trim() ? m.ktaNumber.trim().toUpperCase() : undefined,
+          gender: m.gender
+        })),
+        ktaNumber: ktaSummary || undefined,
+        email: formData.email,
+        phone: formData.phone,
+        club: formData.club.trim(),
+        region: formData.region.trim().toUpperCase(),
+        category: teamFormData.category,
+        regType: 'ARCHER',
+        paymentProof: formData.paymentType === 'MANUAL' ? (formData.paymentProof || "") : "",
+        paymentProofUrl: formData.paymentType === 'MANUAL' ? (formData.paymentProof || "") : "",
+        photoUrl: formData.photoUrl || "",
+        totalPaid,
+        platformFee,
+        status: RegistrationStatus.PENDING,
+        paymentType: formData.paymentType,
+        timestamp: Date.now(),
+        ...targetData
+      });
     } else {
       // Collective logic
       if (collectiveMembers.length === 0) {
@@ -539,7 +687,7 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
         const isKids = [
           CategoryType.U18_PUTRA, CategoryType.U18_PUTRI, CategoryType.U15_PUTRA, CategoryType.U15_PUTRI,
           CategoryType.U12_PUTRA, CategoryType.U12_PUTRI, CategoryType.U9_PUTRA, CategoryType.U9_PUTRI,
-        ].includes(member.category as CategoryType);
+        ].includes(member.category as CategoryType) || /_(U18|U15|U12|U9)_/.test(member.category);
 
         const platformFee = isKids ? globalSettings.feeKids : globalSettings.feeAdult;
         const totalPaid = regFee;
@@ -847,6 +995,20 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                                 paymentType: formData.paymentType,
                                 timestamp: Date.now()
                               }]
+                            : regMode === 'TEAM'
+                              ? [{
+                                  id: 'temp_inv_tm',
+                                  name: teamFormData.teamName || 'Regu Panahan',
+                                  isTeamEntry: true,
+                                  teamMembers: teamFormData.members,
+                                  category: teamFormData.category,
+                                  club: formData.club || '-',
+                                  totalPaid: (event.settings?.categoryConfigs?.[teamFormData.category as CategoryType]?.registrationFee || 0),
+                                  platformFee: globalSettings.feeAdult,
+                                  status: formData.paymentType === 'GATEWAY' ? RegistrationStatus.APPROVED : RegistrationStatus.PENDING,
+                                  paymentType: formData.paymentType,
+                                  timestamp: Date.now()
+                                }]
                             : collectiveMembers.map((m, idx) => {
                                 const regFee = (m.category === 'OFFICIAL' || m.category === CategoryType.OFFICIAL) 
                                   ? (event.settings?.officialFee || 0) 
@@ -876,7 +1038,12 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                           <tr key={idx} className="hover:bg-slate-50/50">
                             <td className="p-3 font-bold text-slate-800">
                               <div>{item.name}</div>
-                              {(item as any).ktaNumber && (
+                              {Array.isArray((item as any).teamMembers) && (item as any).teamMembers.length > 0 && (
+                                <div className="text-[9px] font-semibold text-slate-600 mt-0.5">
+                                  Anggota: {(item as any).teamMembers.map((tm: any) => tm.name).filter(Boolean).join(', ')}
+                                </div>
+                              )}
+                              {(item as any).ktaNumber && !(item as any).isTeamEntry && (
                                 <div className="text-[8px] font-mono text-blue-700 font-bold mt-0.5">
                                   KTA: {(item as any).ktaNumber}
                                 </div>
@@ -909,8 +1076,13 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                 <span>Total Biaya Pendaftaran:</span>
                 <span>
                   Rp {(() => {
+                    if (recentRegistrations.length > 0) {
+                      return recentRegistrations.reduce((s, r) => s + (r.totalPaid || 0), 0).toLocaleString();
+                    }
                     if (regMode === 'INDIVIDUAL') {
                       return ((formData.regType === 'OFFICIAL' ? event.settings?.officialFee : event.settings?.categoryConfigs?.[formData.category as CategoryType]?.registrationFee) || 0).toLocaleString();
+                    } else if (regMode === 'TEAM') {
+                      return (event.settings?.categoryConfigs?.[teamFormData.category as CategoryType]?.registrationFee || 0).toLocaleString();
                     } else {
                       return collectiveMembers.reduce((sum, member) => {
                         const regFee = (member.category === 'OFFICIAL' || member.category === CategoryType.OFFICIAL) 
@@ -926,8 +1098,13 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                 <span className="uppercase text-[9px] tracking-wide">TOTAL PEMBAYARAN:</span>
                 <span className="text-arcus-red text-sm font-mono italic">
                   Rp {(() => {
+                    if (recentRegistrations.length > 0) {
+                      return recentRegistrations.reduce((s, r) => s + (r.totalPaid || 0), 0).toLocaleString();
+                    }
                     if (regMode === 'INDIVIDUAL') {
                       return ((formData.regType === 'OFFICIAL' ? event.settings?.officialFee : event.settings?.categoryConfigs?.[formData.category as CategoryType]?.registrationFee) || 0).toLocaleString();
+                    } else if (regMode === 'TEAM') {
+                      return (event.settings?.categoryConfigs?.[teamFormData.category as CategoryType]?.registrationFee || 0).toLocaleString();
                     } else {
                       return collectiveMembers.reduce((sum, member) => {
                         const regFee = (member.category === 'OFFICIAL' || member.category === CategoryType.OFFICIAL) 
@@ -974,6 +1151,14 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                             wave: recentRegistrations[0]?.wave,
                             sessionName: recentRegistrations[0]?.sessionName
                           }]
+                        : regMode === 'TEAM'
+                          ? [{
+                              id: `reg_tm_${Date.now()}`,
+                              registrationNo: `REG-TM-${Date.now().toString().slice(-6)}`,
+                              name: teamFormData.teamName || 'Regu',
+                              category: teamFormData.category,
+                              club: formData.club || '-'
+                            }]
                         : collectiveMembers.map((m, idx) => ({
                             id: `reg_${Date.now()}_${idx}`,
                             registrationNo: `REG-${Date.now().toString().slice(-6)}-${idx + 1}`,
@@ -1058,12 +1243,12 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
               <ArrowLeft className="w-4 h-4" />
             </button>
             <div className="flex flex-col">
-              <h1 className="text-xs md:text-lg font-black font-oswald uppercase italic text-slate-900 tracking-tighter leading-none">REGISTRASI</h1>
+              <h1 className="text-xs md:text-lg font-black font-oswald uppercase italic text-slate-900 tracking-tighter leading-none">{t('reg.title')}</h1>
               <p className="text-[6px] md:text-[8px] font-black text-slate-700 uppercase tracking-[0.2em] italic truncate max-w-[100px] md:max-w-[200px]">{event.settings?.tournamentName}</p>
             </div>
           </div>
           <button onClick={onViewParticipants} className="px-3 py-2 bg-slate-900 text-white rounded-lg text-[7px] md:text-[9px] font-black uppercase tracking-widest flex items-center gap-2">
-            <Users className="w-2.5 h-2.5 md:w-3 md:h-3" /> PESERTA
+            <Users className="w-2.5 h-2.5 md:w-3 md:h-3" /> {t('reg.participantsBtn')}
           </button>
         </div>
       </div>
@@ -1079,8 +1264,10 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
             </div>
             
             <div className="space-y-2">
-              <h1 className="text-3xl md:text-5xl font-black font-oswald text-slate-900 uppercase italic leading-none">BERHASIL!</h1>
-              <p className="text-sm md:text-xl text-slate-800 font-bold italic tracking-tight max-w-xs md:max-w-md mx-auto">Selamat <strong>{formData.name}</strong>, pendaftaran Anda telah tercatat.</p>
+              <h1 className="text-3xl md:text-5xl font-black font-oswald text-slate-900 uppercase italic leading-none">{t('reg.successTitle')}</h1>
+              <p className="text-sm md:text-xl text-slate-800 font-bold italic tracking-tight max-w-xs md:max-w-md mx-auto">
+                Selamat <strong>{recentRegistrations[0]?.name || (regMode === 'TEAM' ? teamFormData.teamName : formData.name) || formData.club}</strong>, pendaftaran Anda telah tercatat.
+              </p>
             </div>
 
             <div className="bg-white p-6 md:p-8 rounded-[2.5rem] shadow-xl border border-slate-100 max-w-sm mx-auto space-y-6">
@@ -1104,7 +1291,7 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                         <div key={idx} className="pt-2 first:pt-0 flex items-center justify-between">
                           <div className="truncate pr-2">
                             <p className="text-xs font-black text-slate-900 truncate">{r.name}</p>
-                            <p className="text-[9px] font-bold text-purple-700 uppercase">{getCategoryDisplayName(r.category, event.settings?.categoryConfigs)}</p>
+                            <p className="text-[9px] font-bold text-purple-700 uppercase">{getCategoryDisplayName(r.category, event.settings?.categoryConfigs, lang)}</p>
                           </div>
                           <div className="text-right shrink-0">
                             <span className="text-base font-black font-oswald text-purple-800 bg-white px-2.5 py-1 rounded-xl border border-purple-300 shadow-sm inline-block">
@@ -1127,7 +1314,7 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                   onClick={() => setShowTicketModal(true)} 
                   className="w-full py-4 bg-emerald-600 text-white rounded-2xl font-black uppercase text-xs hover:bg-emerald-700 transition-all flex items-center justify-center gap-3 shadow-xl shadow-emerald-600/25 active:scale-95"
                 >
-                  <QrCode className="w-4 h-4" /> SIMPAN TIKET / BARCODE HP
+                  <QrCode className="w-4 h-4" /> {t('reg.saveTicketBtn')}
                 </button>
 
                 {/* Info Box Barcode untuk Daftar Ulang */}
@@ -1145,14 +1332,14 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                   onClick={() => setShowInvoice(true)} 
                   className="w-full py-3.5 bg-slate-900 text-white rounded-2xl font-black uppercase text-xs hover:bg-slate-800 transition-all flex items-center justify-center gap-3 shadow-md"
                 >
-                  <FileText className="w-4 h-4" /> UNDUH / CETAK INVOICE + BARCODE
+                  <FileText className="w-4 h-4" /> {t('reg.downloadInvoiceBtn')}
                 </button>
 
                 <button 
                   onClick={onViewParticipants} 
                   className="w-full py-3 bg-slate-100 text-slate-700 rounded-2xl font-black uppercase text-xs hover:bg-slate-200 transition-all flex items-center justify-center gap-3"
                 >
-                  <Users className="w-4 h-4" /> CEK DAFTAR PESERTA
+                  <Users className="w-4 h-4" /> {t('reg.checkParticipantsBtn')}
                 </button>
 
                 <p className="text-[9px] font-bold text-slate-500 italic">Pastikan nama Anda sudah muncul di daftar peserta.</p>
@@ -1177,13 +1364,13 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                   onClick={resetRegistration} 
                   className="w-full py-4 bg-emerald-50 text-emerald-600 border border-emerald-100 rounded-2xl font-black uppercase text-xs hover:bg-emerald-100 transition-all"
                 >
-                  DAFTAR PESERTA LAIN
+                  {t('reg.registerAnotherBtn')}
                 </button>
                 <button 
                   onClick={onBack} 
                   className="w-full py-4 bg-slate-100 text-slate-700 rounded-2xl font-black uppercase text-xs hover:bg-slate-200 transition-all"
                 >
-                  KEMBALI KE BERANDA
+                  {t('reg.backHomeBtn')}
                 </button>
               </div>
             </div>
@@ -1249,7 +1436,7 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
               {[1, 2].map(i => (
                 <div key={i} className="flex flex-col items-center gap-1.5">
                   <div className={`w-8 h-8 rounded-xl flex items-center justify-center font-black text-sm transition-all ${step >= i ? 'bg-slate-900 text-white' : 'bg-white text-slate-600 border border-slate-100'}`}>{i}</div>
-                  <span className={`text-[7px] font-black uppercase tracking-widest ${step >= i ? 'text-slate-900' : 'text-slate-600'}`}>{i === 1 ? 'BIODATA' : 'PEMBAYARAN'}</span>
+                  <span className={`text-[7px] font-black uppercase tracking-widest ${step >= i ? 'text-slate-900' : 'text-slate-600'}`}>{i === 1 ? t('reg.stepBiodata') : t('reg.stepPayment')}</span>
                 </div>
               ))}
             </div>
@@ -1270,6 +1457,13 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                     toast.error("Nomor KTA wajib diisi untuk atlet karena turnamen ini berstatus Event Resmi!");
                     return;
                   }
+                  if (regMode === 'TEAM') {
+                    const missingKta = teamFormData.members.find(m => !m.ktaNumber.trim());
+                    if (missingKta) {
+                      toast.error(`Nomor KTA untuk anggota regu "${missingKta.name || 'Atlet'}" wajib diisi!`);
+                      return;
+                    }
+                  }
                   if (regMode === 'COLLECTIVE') {
                     if (collectiveMembers.length === 0) {
                       toast.error("Tambahkan minimal satu anggota terlebih dahulu");
@@ -1282,42 +1476,59 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                     }
                   }
                 }
+                if (regMode === 'TEAM') {
+                  if (!teamFormData.category) {
+                    toast.error("Pilih nomor beregu terlebih dahulu.");
+                    return;
+                  }
+                  if (!teamFormData.teamName.trim()) {
+                    toast.error("Nama Regu / Tim wajib diisi.");
+                    return;
+                  }
+                  if (teamFormData.members.length === 0 || teamFormData.members.some(m => !m.name.trim())) {
+                    toast.error("Lengkapi nama seluruh pemanah anggota regu.");
+                    return;
+                  }
+                }
                 setStep(2); 
               }} className="bg-white p-4 md:p-6 rounded-[2rem] shadow-xl space-y-4">
-                <div className="flex gap-3 bg-slate-50 p-1 rounded-xl">
-                  <button type="button" onClick={() => setRegMode('INDIVIDUAL')} className={`flex-1 py-2.5 rounded-lg font-black text-[10px] transition-all ${regMode === 'INDIVIDUAL' ? 'bg-slate-900 text-white shadow-md' : 'text-slate-700'}`}>INDIVIDU</button>
-                  <button type="button" onClick={() => setRegMode('COLLECTIVE')} className={`flex-1 py-2.5 rounded-lg font-black text-[10px] transition-all ${regMode === 'COLLECTIVE' ? 'bg-slate-900 text-white shadow-md' : 'text-slate-700'}`}>KOLEKTIF (KLUB)</button>
+                <div className="flex gap-2 bg-slate-50 p-1 rounded-xl">
+                  <button type="button" onClick={() => setRegMode('INDIVIDUAL')} className={`flex-1 py-2.5 rounded-lg font-black text-[10px] transition-all ${regMode === 'INDIVIDUAL' ? 'bg-slate-900 text-white shadow-md' : 'text-slate-700'}`}>{t('reg.modeIndividual')}</button>
+                  <button type="button" onClick={() => setRegMode('COLLECTIVE')} className={`flex-1 py-2.5 rounded-lg font-black text-[10px] transition-all ${regMode === 'COLLECTIVE' ? 'bg-slate-900 text-white shadow-md' : 'text-slate-700'}`}>{t('reg.modeCollective')}</button>
+                  {teamCategories.length > 0 && (
+                    <button type="button" onClick={() => setRegMode('TEAM')} className={`flex-1 py-2.5 rounded-lg font-black text-[10px] transition-all ${regMode === 'TEAM' ? 'bg-sky-600 text-white shadow-md' : 'text-sky-800 hover:bg-sky-50'}`}>{t('reg.modeTeam')}</button>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div className="space-y-0.5">
-                    <span className="text-[7.5px] font-black text-slate-700 uppercase ml-2 italic">Nama Klub <span className="text-red-500">*</span></span>
+                    <span className="text-[7.5px] font-black text-slate-700 uppercase ml-2 italic">{t('reg.clubName')} <span className="text-red-500">*</span></span>
                     <input 
                       required 
                       type="text"
-                      placeholder="NAMA KLUB" 
+                      placeholder={t('reg.clubName').toUpperCase()} 
                       value={formData.club} 
                       onChange={e => setFormData({...formData, club: e.target.value.toUpperCase()})} 
                       className="w-full p-2.5 bg-slate-50 rounded-xl font-black italic border border-slate-100 outline-none focus:border-arcus-red text-[11px]" 
                     />
                   </div>
                   <div className="space-y-0.5">
-                    <span className="text-[7.5px] font-black text-slate-700 uppercase ml-2 italic">Nama Daerah (Kota/Kab/Prov) <span className="text-red-500">*</span></span>
+                    <span className="text-[7.5px] font-black text-slate-700 uppercase ml-2 italic">{t('reg.regionName')} <span className="text-red-500">*</span></span>
                     <input 
                       required 
                       type="text"
-                      placeholder="CONTOH: KOTA YOGYAKARTA / SLEMAN" 
+                      placeholder={t('reg.regionName').toUpperCase()} 
                       value={formData.region} 
                       onChange={e => setFormData({...formData, region: e.target.value.toUpperCase()})} 
                       className="w-full p-2.5 bg-slate-50 rounded-xl font-black italic border border-slate-100 outline-none focus:border-arcus-red text-[11px]" 
                     />
                   </div>
                   <div className="space-y-0.5">
-                    <span className="text-[7.5px] font-black text-slate-700 uppercase ml-2 italic">Email Kontak</span>
+                    <span className="text-[7.5px] font-black text-slate-700 uppercase ml-2 italic">{t('reg.contactEmail')}</span>
                     <input required type="email" placeholder="EMAIL" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} className="w-full p-2.5 bg-slate-50 rounded-xl font-black italic border border-slate-100 outline-none focus:border-arcus-red text-[11px]" />
                   </div>
                   <div className="space-y-0.5">
-                    <span className="text-[7.5px] font-black text-slate-700 uppercase ml-2 italic">Nomor WA Pengurus</span>
+                    <span className="text-[7.5px] font-black text-slate-700 uppercase ml-2 italic">{t('reg.managerWa')}</span>
                     <input 
                       required 
                       type="text"
@@ -1575,10 +1786,126 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                       </div>
                     </div>
                   )}
+                  {regMode === 'TEAM' && (
+                    <div className="md:col-span-2 space-y-4 pt-4 border-t border-slate-100">
+                      <div className="p-4 bg-sky-50 border border-sky-200 rounded-2xl space-y-3">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <p className="text-[10px] font-black uppercase text-sky-950 tracking-wider">Pendaftaran Khusus Beregu (Team &amp; Mixed Team)</p>
+                            <p className="text-[9px] font-semibold text-sky-800">Daftarkan 1 tim sekaligus beserta susunan pemanah.</p>
+                          </div>
+                          <span className="px-2 py-0.5 bg-sky-600 text-white rounded text-[8px] font-black uppercase">1x Biaya Tim</span>
+                        </div>
+
+                        <div className="space-y-1">
+                          <span className="text-[8px] font-black text-slate-700 uppercase ml-1">Pilih Nomor Beregu <span className="text-red-500">*</span></span>
+                          <select
+                            required
+                            value={teamFormData.category}
+                            onChange={e => handleSelectTeamCategory(e.target.value)}
+                            className="w-full p-2.5 bg-white rounded-xl font-black italic border border-sky-200 outline-none text-[11px] text-slate-900"
+                          >
+                            <option value="">PILIH NOMOR BEREGU</option>
+                            {teamCategories.map(cat => {
+                              const count = getCategoryRegisteredCount(cat);
+                              const quota = getCategoryQuota(cat);
+                              const isFull = quota !== undefined && quota !== null && quota > 0 && count >= quota;
+                              const label = getCategoryDisplayName(cat, event.settings?.categoryConfigs);
+                              const fee = event.settings?.categoryConfigs?.[cat as CategoryType]?.registrationFee || 0;
+                              const quotaStr = quota !== undefined && quota !== null && quota > 0
+                                ? ` (Slot Tim: ${quota - count}/${quota}${isFull ? ' - PENUH' : ''})`
+                                : '';
+                              return (
+                                <option key={cat} value={cat} disabled={isFull}>
+                                  {label} — Rp {fee.toLocaleString()}{quotaStr}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+
+                        {teamFormData.category && (
+                          <div className="space-y-3 pt-1">
+                            <div className="space-y-0.5">
+                              <span className="text-[8px] font-black text-slate-700 uppercase ml-1">Nama Regu / Tim <span className="text-red-500">*</span></span>
+                              <input
+                                required
+                                type="text"
+                                placeholder="CONTOH: KLUB PANAHAN A / KOTA SLEMAN TIM 1"
+                                value={teamFormData.teamName}
+                                onChange={e => setTeamFormData(prev => ({ ...prev, teamName: e.target.value.toUpperCase() }))}
+                                className="w-full p-2.5 bg-white rounded-xl font-black italic border border-sky-200 outline-none focus:border-sky-600 text-[11px]"
+                              />
+                            </div>
+
+                            {(() => {
+                              const cfg = event.settings?.categoryConfigs?.[teamFormData.category];
+                              const fmt = getTeamMatchFormat(teamFormData.category, cfg) || 'TEAM_PUTRA';
+                              const roster = getRequiredTeamRoster(fmt);
+                              return (
+                                <div className="space-y-2">
+                                  <div className="flex items-center justify-between px-1">
+                                    <span className="text-[8.5px] font-black uppercase text-slate-800">Susunan Anggota Regu:</span>
+                                    <span className="text-[8px] font-bold text-sky-800">{roster.label}</span>
+                                  </div>
+                                  {teamFormData.members.map((member, mIdx) => (
+                                    <div key={mIdx} className="p-3 bg-white rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                      <div className="space-y-0.5">
+                                        <span className="text-[7.5px] font-black text-slate-600 uppercase">
+                                          {roster.slots[mIdx]?.label || `Anggota ${mIdx + 1}`} <span className="text-red-500">*</span>
+                                        </span>
+                                        <input
+                                          required
+                                          type="text"
+                                          placeholder="NAMA LENGKAP ATLET"
+                                          value={member.name}
+                                          onChange={e => {
+                                            const val = e.target.value.toUpperCase();
+                                            setTeamFormData(prev => ({
+                                              ...prev,
+                                              members: prev.members.map((item, idx) => idx === mIdx ? { ...item, name: val } : item)
+                                            }));
+                                          }}
+                                          className="w-full p-2 bg-slate-50 rounded-lg font-black italic border border-slate-200 text-[10px] outline-none focus:border-sky-600"
+                                        />
+                                      </div>
+                                      <div className="space-y-0.5">
+                                        <span className="text-[7.5px] font-black text-slate-600 uppercase">
+                                          Nomor KTA {isKtaRequired ? <span className="text-red-500">*</span> : '(Opsional)'}
+                                        </span>
+                                        <input
+                                          type="text"
+                                          required={isKtaRequired}
+                                          placeholder={isKtaRequired ? 'WAJIB NOMOR KTA' : 'NO KTA (OPSIONAL)'}
+                                          value={member.ktaNumber}
+                                          onChange={e => {
+                                            const val = e.target.value.toUpperCase();
+                                            setTeamFormData(prev => ({
+                                              ...prev,
+                                              members: prev.members.map((item, idx) => idx === mIdx ? { ...item, ktaNumber: val } : item)
+                                            }));
+                                          }}
+                                          className="w-full p-2 bg-slate-50 rounded-lg font-black italic border border-slate-200 text-[10px] outline-none focus:border-sky-600"
+                                        />
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <button 
                   type="submit" 
-                  disabled={isRegistrationClosed || (regMode === 'COLLECTIVE' && collectiveMembers.length === 0)} 
+                  disabled={
+                    isRegistrationClosed ||
+                    (regMode === 'COLLECTIVE' && collectiveMembers.length === 0) ||
+                    (regMode === 'TEAM' && (!teamFormData.category || !teamFormData.teamName.trim() || teamFormData.members.some(m => !m.name.trim())))
+                  } 
                   className={`w-full py-3.5 rounded-xl font-black uppercase tracking-widest transition-all shadow-lg active:scale-95 text-[10px] disabled:opacity-50 ${isRegistrationClosed ? 'bg-rose-600 hover:bg-rose-600 text-white cursor-not-allowed' : 'bg-slate-900 text-white hover:bg-arcus-red'}`}
                 >
                   {isRegistrationClosed ? 'Pendaftaran Ditutup (Batas Waktu Lewat)' : 'Lanjut ke Pembayaran'}
@@ -1614,6 +1941,23 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                         <div className="text-right space-y-0.5">
                           <p className="font-extrabold text-slate-900">
                             Rp {((formData.regType === 'OFFICIAL' ? event.settings?.officialFee : event.settings?.categoryConfigs?.[formData.category as CategoryType]?.registrationFee) || 0).toLocaleString()}
+                          </p>
+                        </div>
+                      </div>
+                    ) : regMode === 'TEAM' ? (
+                      <div className="flex items-start justify-between text-[11px] md:text-xs">
+                        <div className="space-y-1">
+                          <p className="font-black text-slate-900 uppercase leading-tight">{teamFormData.teamName || 'Regu Panahan'}</p>
+                          <p className="text-[8px] font-black text-sky-800 uppercase tracking-wider leading-none">
+                            {teamFormData.category ? getCategoryDisplayName(teamFormData.category, event.settings?.categoryConfigs) : 'BELUM PILIH NOMOR BEREGU'}
+                          </p>
+                          <p className="text-[9px] font-semibold text-slate-600">
+                            Anggota: {teamFormData.members.map(m => m.name).filter(Boolean).join(', ')}
+                          </p>
+                        </div>
+                        <div className="text-right space-y-0.5 shrink-0">
+                          <p className="font-extrabold text-slate-900">
+                            Rp {(event.settings?.categoryConfigs?.[teamFormData.category as CategoryType]?.registrationFee || 0).toLocaleString()}
                           </p>
                         </div>
                       </div>
@@ -1654,6 +1998,8 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                         Rp {(() => {
                           if (regMode === 'INDIVIDUAL') {
                             return ((formData.regType === 'OFFICIAL' ? event.settings?.officialFee : event.settings?.categoryConfigs?.[formData.category as CategoryType]?.registrationFee) || 0).toLocaleString();
+                          } else if (regMode === 'TEAM') {
+                            return (event.settings?.categoryConfigs?.[teamFormData.category as CategoryType]?.registrationFee || 0).toLocaleString();
                           } else {
                             return collectiveMembers.reduce((sum, member) => {
                               const regFee = (member.category === 'OFFICIAL' || member.category === CategoryType.OFFICIAL) 
@@ -1672,6 +2018,8 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                         Rp {(() => {
                           if (regMode === 'INDIVIDUAL') {
                             return ((formData.regType === 'OFFICIAL' ? event.settings?.officialFee : event.settings?.categoryConfigs?.[formData.category as CategoryType]?.registrationFee) || 0).toLocaleString();
+                          } else if (regMode === 'TEAM') {
+                            return (event.settings?.categoryConfigs?.[teamFormData.category as CategoryType]?.registrationFee || 0).toLocaleString();
                           } else {
                             return collectiveMembers.reduce((sum, member) => {
                               const regFee = (member.category === 'OFFICIAL' || member.category === CategoryType.OFFICIAL) 
@@ -2084,6 +2432,17 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                 registrationNo: `REG-${Date.now().toString().slice(-6)}`,
                 status: RegistrationStatus.PENDING,
                 ktaNumber: formData.ktaNumber
+              }];
+            }
+            if (regMode === 'TEAM') {
+              return [{
+                id: `reg_tm_${Date.now()}`,
+                name: teamFormData.teamName || 'Regu',
+                club: formData.club || 'Umum',
+                category: teamFormData.category,
+                registrationNo: `REG-TM-${Date.now().toString().slice(-6)}`,
+                status: RegistrationStatus.PENDING,
+                ktaNumber: teamFormData.members.map(m => m.ktaNumber).filter(Boolean).join(', ')
               }];
             }
             return collectiveMembers.map((m, idx) => ({

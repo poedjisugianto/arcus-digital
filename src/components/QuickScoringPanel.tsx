@@ -7,7 +7,7 @@ import {
   Sliders, SlidersHorizontal, Swords
 } from 'lucide-react';
 import { ArcheryEvent, ScoreEntry, Archer, CategoryType, TargetType, ScoreLog, ScorerAccess, CategoryConfig } from '../types';
-import { CATEGORY_LABELS, getCategoryDisplayName } from '../constants';
+import { CATEGORY_LABELS, getCategoryDisplayName, sortCategoriesByAge } from '../constants';
 import { findCategoryConfig } from '../lib/firestoreUtils';
 import {
   getCategoryScoringStages,
@@ -344,14 +344,17 @@ const QuickScoringPanel: React.FC<Props> = ({ event, currentScorer, onSaveScore,
   }, [allowedTargets, selectedTarget]);
 
   const availableCategories = useMemo(() => {
-    return Array.from(
-      new Set(
-        (event.archers || [])
-          .filter(a => a && a.category && a.category !== CategoryType.OFFICIAL)
-          .map(a => a.category)
-      )
+    return sortCategoriesByAge(
+      Array.from(
+        new Set(
+          (event.archers || [])
+            .filter(a => a && a.category && a.category !== CategoryType.OFFICIAL)
+            .map(a => a.category)
+        )
+      ),
+      event.settings?.categoryConfigs
     );
-  }, [event.archers]);
+  }, [event.archers, event.settings?.categoryConfigs]);
 
   // Base archers in active scope before stage qualifier filtering
   const baseArchersInScope = useMemo(() => {

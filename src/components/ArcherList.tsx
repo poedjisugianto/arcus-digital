@@ -15,7 +15,6 @@ import {
   Plus,
   UserPlus,
   Printer,
-  Image as ImageIcon,
   RefreshCw,
   Cloud,
   Camera,
@@ -37,7 +36,7 @@ import {
   RegistrationStatus,
   ArcheryEvent
 } from "../types";
-import { getCategoryDisplayName } from "../constants";
+import { getCategoryDisplayName, sortCategoriesByAge } from "../constants";
 import { uploadImageAsset } from "../lib/photoService";
 import { exportToExcel, exportToCSV } from "../lib/excelHelper";
 import { getNextTargetSlot } from "../lib/targetAllocation";
@@ -55,7 +54,7 @@ interface Props {
   onBack: () => void;
   onBulkUpdate: (updated: Archer[]) => void;
   onBulkAdd?: (newArchers: Archer[]) => Promise<void> | void;
-  onGoToIdCardEditor: () => void;
+  onGoToIdCardEditor?: () => void;
   onRefreshData?: () => void;
   onPushToCloud?: () => void;
   isPushing?: boolean;
@@ -93,10 +92,10 @@ const ArcherList: React.FC<Props> = ({
       new Set((archers || []).map(a => a.category).filter((cat): cat is string => Boolean(cat) && cat !== CategoryType.OFFICIAL))
     );
     if (fromConfig.length > 0) {
-      return Array.from(new Set([...fromConfig, ...fromArchers]));
+      return sortCategoriesByAge(Array.from(new Set([...fromConfig, ...fromArchers])), settings?.categoryConfigs);
     }
     const fromEnum = (Object.keys(CategoryType) as CategoryType[]).filter(cat => cat !== CategoryType.OFFICIAL);
-    return Array.from(new Set([...fromEnum, ...fromArchers]));
+    return sortCategoriesByAge(Array.from(new Set([...fromEnum, ...fromArchers])), settings?.categoryConfigs);
   }, [settings?.categoryConfigs, archers]);
   const [searchTerm, setSearchTerm] = useState("");
   const [activeCategory, setActiveCategory] = useState<CategoryType | string | "ALL">(
@@ -728,14 +727,6 @@ const ArcherList: React.FC<Props> = ({
             >
               <BarcodeIcon className="w-4 h-4" />
               Scan / Registrasi Ulang
-            </button>
-            <button
-              onClick={onGoToIdCardEditor}
-              className="bg-blue-600 text-white px-3.5 py-2 rounded-xl text-[10px] font-black flex items-center gap-2 hover:bg-blue-700 transition-all active:scale-95 shadow-sm"
-              title="Cetak & Desain Kartu Peserta"
-            >
-              <ImageIcon className="w-3.5 h-3.5" />
-              Kartu Peserta
             </button>
             <div className="relative">
               <button

@@ -1,5 +1,5 @@
 import { ArcheryEvent, Archer, ParticipantRegistration, CategoryType, AutoTargetConfig, CategoryTargetBlock, TargetFillOrder, RegistrationStatus } from '../types';
-import { CATEGORY_LABELS } from '../constants';
+import { CATEGORY_LABELS, sortCategoriesByAge } from '../constants';
 
 export interface TargetSlotResult {
   targetNo: number;
@@ -29,8 +29,11 @@ export function generateDefaultCategoryBlocks(
   const result: Partial<Record<CategoryType | string, CategoryTargetBlock>> = {};
   if (!categories || categories.length === 0 || totalTargets <= 0) return result;
 
-  // Filter kategori valid (kecuali OFFICIAL)
-  const activeCats = categories.filter(c => c !== CategoryType.OFFICIAL);
+  // Filter kategori valid (kecuali OFFICIAL) dan urutkan menurut usia
+  const activeCats = sortCategoriesByAge(
+    categories.filter(c => c !== CategoryType.OFFICIAL),
+    categoryConfigs as any
+  );
   if (activeCats.length === 0) return result;
 
   // Cek apakah ada kuota
@@ -209,7 +212,10 @@ export function getNextTargetSlot(
     let block = config.categoryBlocks?.[category as CategoryType];
 
     if (!block || !block.startTarget || !block.endTarget || block.startTarget > block.endTarget) {
-      const activeCats = Object.keys(event.settings?.categoryConfigs || {}) as CategoryType[];
+      const activeCats = sortCategoriesByAge(
+        Object.keys(event.settings?.categoryConfigs || {}) as CategoryType[],
+        event.settings?.categoryConfigs
+      );
       const defaultBlocks = generateDefaultCategoryBlocks(
         activeCats,
         totalTargets,

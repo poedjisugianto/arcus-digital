@@ -3,6 +3,7 @@ import { User as UserIcon, LogIn, Mail, Lock, ArrowLeft, ShieldCheck, Zap, Spark
 import { User, UserRole } from '../types';
 import ArcusLogo from './ArcusLogo';
 import { auth, db } from '../firebase';
+import { useTranslation } from '../lib/i18n';
 import { 
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword, 
@@ -23,6 +24,7 @@ interface Props {
 }
 
 export default function LoginPanel({ users, onLogin, onRegister, onUpdateUser, onBack, initialMode = 'LOGIN' }: Props) {
+  const { t } = useTranslation();
   const [mode, setMode] = useState<'LOGIN' | 'REGISTER'>(initialMode);
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
@@ -235,12 +237,12 @@ export default function LoginPanel({ users, onLogin, onRegister, onUpdateUser, o
       <div className="max-w-md w-full bg-white rounded-[3rem] shadow-2xl p-8 sm:p-12 border border-slate-100 relative overflow-hidden group">
         <div className="absolute top-0 right-0 w-64 h-64 bg-slate-50 -mr-32 -mt-32 rounded-full group-hover:scale-110 transition-transform" />
         <div className="relative space-y-8">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-3">
               <ArcusLogo className="w-12 h-12" />
               <div>
                 <h2 className="text-xl font-black font-oswald uppercase italic text-slate-900 leading-none">
-                  {mode === 'LOGIN' ? 'Admin Login' : 'Daftar Akun'}
+                  {mode === 'LOGIN' ? t('auth.loginTitle') : t('auth.registerTitle')}
                 </h2>
                 <p className="text-[8px] font-bold text-slate-700 uppercase tracking-widest mt-1">Tournament OS v1.2.0</p>
               </div>
@@ -254,7 +256,7 @@ export default function LoginPanel({ users, onLogin, onRegister, onUpdateUser, o
             {mode === 'REGISTER' && (
               <>
                 <div className="space-y-2">
-                  <label className="text-[10px] font-black text-slate-700 uppercase tracking-widest ml-1">Nama Lengkap / Organisasi</label>
+                  <label className="text-[10px] font-black text-slate-700 uppercase tracking-widest ml-1">{t('auth.fullName')}</label>
                   <div className="relative">
                     <UserIcon className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-600" />
                     <input 
@@ -268,7 +270,7 @@ export default function LoginPanel({ users, onLogin, onRegister, onUpdateUser, o
                   </div>
                 </div>
                 <div className="space-y-2">
-                  <label className="text-[10px] font-black text-slate-700 uppercase tracking-widest ml-1">Nomor WhatsApp</label>
+                  <label className="text-[10px] font-black text-slate-700 uppercase tracking-widest ml-1">{t('auth.whatsapp')}</label>
                   <div className="relative">
                     <Zap className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-600" />
                     <input 
@@ -284,7 +286,7 @@ export default function LoginPanel({ users, onLogin, onRegister, onUpdateUser, o
               </>
             )}
             <div className="space-y-2">
-              <label className="text-[10px] font-black text-slate-700 uppercase tracking-widest ml-1">Email Address</label>
+              <label className="text-[10px] font-black text-slate-700 uppercase tracking-widest ml-1">{t('auth.email')}</label>
               <div className="relative">
                 <Mail className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-600" />
                 <input 
@@ -299,14 +301,14 @@ export default function LoginPanel({ users, onLogin, onRegister, onUpdateUser, o
             </div>
             <div className="space-y-2">
               <div className="flex items-center justify-between ml-1">
-                <label className="text-[10px] font-black text-slate-700 uppercase tracking-widest">Password</label>
+                <label className="text-[10px] font-black text-slate-700 uppercase tracking-widest">{t('auth.password')}</label>
                 {mode === 'LOGIN' && (
                   <button 
                     type="button"
                     onClick={handleResetPassword}
                     className="text-[10px] font-bold text-slate-700 underline hover:text-arcus-red transition-colors"
                   >
-                    Lupa Password?
+                    {t('auth.forgotPassword')}
                   </button>
                 )}
               </div>
@@ -319,7 +321,7 @@ export default function LoginPanel({ users, onLogin, onRegister, onUpdateUser, o
                   minLength={6}
                   onChange={e => setPassword(e.target.value)}
                   className="w-full pl-14 pr-14 py-4 bg-slate-50 border-2 border-transparent rounded-2xl focus:border-slate-900 focus:bg-white transition-all text-sm font-bold text-slate-900 placeholder:text-slate-600"
-                  placeholder="Minimal 6 karakter"
+                  placeholder="Min 6 char"
                 />
                 <button 
                   type="button"
@@ -333,7 +335,7 @@ export default function LoginPanel({ users, onLogin, onRegister, onUpdateUser, o
 
             {mode === 'REGISTER' && (
               <div className="space-y-2">
-                <label className="text-[10px] font-black text-slate-700 uppercase tracking-widest ml-1">Konfirmasi Password</label>
+                <label className="text-[10px] font-black text-slate-700 uppercase tracking-widest ml-1">{t('auth.confirmPassword')}</label>
                 <div className="relative">
                   <Lock className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-600" />
                   <input 
@@ -343,7 +345,7 @@ export default function LoginPanel({ users, onLogin, onRegister, onUpdateUser, o
                     minLength={6}
                     onChange={e => setConfirmPassword(e.target.value)}
                     className="w-full pl-14 pr-14 py-4 bg-slate-50 border-2 border-transparent rounded-2xl focus:border-slate-900 focus:bg-white transition-all text-sm font-bold text-slate-900 placeholder:text-slate-600"
-                    placeholder="Minimal 6 karakter"
+                    placeholder="Min 6 char"
                   />
                 </div>
               </div>
@@ -360,11 +362,11 @@ export default function LoginPanel({ users, onLogin, onRegister, onUpdateUser, o
               {isLoading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Processing...
+                  {t('auth.processing')}
                 </>
               ) : (
                 <>
-                  {mode === 'LOGIN' ? 'Sign In' : 'Daftar Sekarang'}
+                  {mode === 'LOGIN' ? t('auth.signIn') : t('auth.signUp')}
                   {mode === 'LOGIN' ? <LogIn className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
                 </>
               )}
@@ -376,7 +378,7 @@ export default function LoginPanel({ users, onLogin, onRegister, onUpdateUser, o
                   <div className="absolute inset-0 flex items-center">
                     <div className="w-full border-t border-slate-100"></div>
                   </div>
-                  <span className="relative bg-white px-4 text-[9px] font-black text-slate-600 uppercase tracking-widest">Atau</span>
+                  <span className="relative bg-white px-4 text-[9px] font-black text-slate-600 uppercase tracking-widest">{t('auth.or')}</span>
                 </div>
 
                 <button 
@@ -386,7 +388,7 @@ export default function LoginPanel({ users, onLogin, onRegister, onUpdateUser, o
                   className="w-full py-4 bg-white border-2 border-slate-100 text-slate-900 rounded-2xl font-black uppercase tracking-widest text-[10px] hover:bg-slate-50 transition-all flex items-center justify-center gap-3 active:scale-95 disabled:opacity-50"
                 >
                   <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" className="w-5 h-5" alt="Google" />
-                  Continue with Google
+                  {t('auth.google')}
                 </button>
               </div>
             )}
@@ -400,7 +402,7 @@ export default function LoginPanel({ users, onLogin, onRegister, onUpdateUser, o
               }}
               className="text-[10px] font-black text-slate-700 uppercase tracking-widest hover:text-arcus-red transition-colors"
             >
-              {mode === 'LOGIN' ? 'Belum punya akun? Daftar gratis' : 'Sudah punya akun? Silahkan Login'}
+              {mode === 'LOGIN' ? t('auth.noAccount') : t('auth.haveAccount')}
             </button>
             {mode === 'LOGIN' && (
               <button 
@@ -408,7 +410,7 @@ export default function LoginPanel({ users, onLogin, onRegister, onUpdateUser, o
                 type="button"
                 className="block w-full text-[10px] font-black text-blue-600 uppercase tracking-widest hover:underline"
               >
-                Lupa Password?
+                {t('auth.forgotPassword')}
               </button>
             )}
             <p className="text-[10px] font-bold text-slate-600 uppercase tracking-widest">ARCUS DIGITAL TOURNAMENT OS</p>

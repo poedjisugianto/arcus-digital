@@ -6,12 +6,13 @@ import {
   ExternalLink, Smartphone, Medal
 } from 'lucide-react';
 import { ArcheryEvent, CategoryType, Match, TargetType } from '../types';
-import { CATEGORY_LABELS } from '../constants';
+import { CATEGORY_LABELS, getCategoryDisplayName, sortCategoriesByAge } from '../constants';
 import ArcusLogo from './ArcusLogo';
 import { generateGoogleCalendarLink, generateICalFile } from '../lib/calendarUtils';
 import { safeFormatDateTime, isEventRegistrationClosed, isEventFinished } from '../lib/dateUtils';
 import { resolveGoogleDriveUrl } from '../lib/photoService';
 import { findCategoryConfig } from '../lib/firestoreUtils';
+import { useTranslation } from '../lib/i18n';
 
 interface Props {
   event: ArcheryEvent;
@@ -24,6 +25,7 @@ interface Props {
 }
 
 export default function EventInfo({ event, onBack, onRegister, onShare, onViewParticipants, onViewLiveScoreboard, onViewMedalStandings }: Props) {
+  const { t, lang } = useTranslation();
   const isFinished = isEventFinished(event);
   const isRegClosed = isEventRegistrationClosed(event);
   const isRegistrationOpen = event.status !== 'DRAFT' && !isRegClosed && !isFinished;
@@ -70,7 +72,10 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
       ? Object.keys(event.settings.categoryConfigs).filter(c => c !== CategoryType.OFFICIAL)
       : [];
     const archerCats = Array.from(new Set(allArchers.map(a => String(a.category)).filter(c => c && c !== CategoryType.OFFICIAL)));
-    const categoryKeys = Array.from(new Set([...configuredCats, ...archerCats]));
+    const categoryKeys = sortCategoriesByAge(
+      Array.from(new Set([...configuredCats, ...archerCats])),
+      event.settings?.categoryConfigs
+    );
 
     return categoryKeys.map(cat => {
       const catConfig = findCategoryConfig(cat, event.settings?.categoryConfigs);
@@ -184,12 +189,12 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
 
       return {
         category: cat,
-        categoryLabel: CATEGORY_LABELS[cat] || cat,
+        categoryLabel: getCategoryDisplayName(cat, event.settings?.categoryConfigs, lang),
         source: isFromBracket ? 'Babak Aduan' : 'Kualifikasi',
         winners
       };
     }).filter(entry => entry.winners.length > 0);
-  }, [isFinished, activeArchers, event.archers, event.scores, event.matches, event.settings?.categoryConfigs]);
+  }, [isFinished, activeArchers, event.archers, event.scores, event.matches, event.settings?.categoryConfigs, lang]);
 
   return (
     <div className="min-h-screen bg-slate-50 font-sans selection:bg-arcus-red selection:text-white">
@@ -206,7 +211,7 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
             <div className="flex items-center gap-1.5 md:gap-3">
               <ArcusLogo className="w-7 h-7 md:w-10 md:h-10" />
               <div className="flex flex-col">
-                <h2 className="text-[10px] md:text-xl font-black font-oswald uppercase italic leading-none tracking-tighter text-slate-900">Informasi Event</h2>
+                <h2 className="text-[10px] md:text-xl font-black font-oswald uppercase italic leading-none tracking-tighter text-slate-900">{t('info.title')}</h2>
                 <span className="text-[5px] md:text-[8px] font-black text-arcus-red uppercase tracking-[0.2em]">{event.settings?.tournamentName || 'Arcus Digital'}</span>
               </div>
             </div>
@@ -223,7 +228,7 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
                 onClick={onRegister}
                 className="bg-arcus-red text-white px-3 md:px-8 py-2 md:py-3 rounded-lg md:rounded-2xl text-[7px] md:text-[10px] font-black uppercase tracking-widest hover:bg-slate-900 transition-all shadow-xl shadow-red-200 whitespace-nowrap"
               >
-                Daftar
+                {t('info.register')}
               </button>
             )}
           </div>
@@ -253,17 +258,17 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
                 {isFinished ? (
                   <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900 text-amber-400 text-[8px] md:text-[9px] font-black uppercase tracking-widest mb-4 md:mb-6 shadow-sm">
                     <CheckCircle2 className="w-3.5 h-3.5 text-amber-400" />
-                    Event Telah Selesai
+                    {t('events.regFinished')}
                   </div>
                 ) : isRegClosed ? (
                   <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[8px] md:text-[9px] font-black uppercase tracking-widest mb-4 md:mb-6">
                     <Clock className="w-3.5 h-3.5 text-rose-600" />
-                    Pendaftaran Ditutup
+                    {t('events.regClosed')}
                   </div>
                 ) : (
                   <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-arcus-red/10 text-arcus-red text-[8px] md:text-[9px] font-black uppercase tracking-widest mb-4 md:mb-6">
                     <Award className="w-3 h-3" />
-                    {event.status === 'ACTIVE' ? 'Live Now' : 'Upcoming Event'}
+                    {event.status === 'ACTIVE' ? t('events.liveBadge') : t('events.upcomingBadge')}
                   </div>
                 )}
                 <h1 className="text-2xl md:text-5xl font-black font-oswald uppercase italic leading-tight mb-6 md:mb-8 tracking-tight text-slate-900">
@@ -275,8 +280,8 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
                       <Calendar className="w-5 h-5 text-arcus-red" />
                     </div>
                     <div>
-                      <p className="text-[9px] font-bold text-slate-700 uppercase tracking-widest mb-0.5">Tanggal</p>
-                      <p className="text-sm font-bold text-slate-900 uppercase tracking-wide">{event.settings?.eventDate || 'Belum Ditentukan'}</p>
+                      <p className="text-[9px] font-bold text-slate-700 uppercase tracking-widest mb-0.5">{t('info.date')}</p>
+                      <p className="text-sm font-bold text-slate-900 uppercase tracking-wide">{event.settings?.eventDate || t('common.tba')}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-4">
@@ -284,7 +289,7 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
                       <Clock className="w-5 h-5 text-arcus-red" />
                     </div>
                     <div>
-                      <p className="text-[9px] font-bold text-slate-700 uppercase tracking-widest mb-0.5">Waktu</p>
+                      <p className="text-[9px] font-bold text-slate-700 uppercase tracking-widest mb-0.5">{t('info.time')}</p>
                       <p className="text-sm font-bold text-slate-900 uppercase tracking-wide">{event.settings?.executionTime || '08:00 - Selesai'}</p>
                     </div>
                   </div>
@@ -293,8 +298,8 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
                       <MapPin className="w-5 h-5 text-arcus-red" />
                     </div>
                     <div>
-                      <p className="text-[9px] font-bold text-slate-700 uppercase tracking-widest mb-0.5">Lokasi</p>
-                      <p className="text-sm font-bold text-slate-900 uppercase tracking-wide truncate max-w-[120px]">{event.settings?.location || 'Lokasi Belum Ditentukan'}</p>
+                      <p className="text-[9px] font-bold text-slate-700 uppercase tracking-widest mb-0.5">{t('info.location')}</p>
+                      <p className="text-sm font-bold text-slate-900 uppercase tracking-wide truncate max-w-[120px]">{event.settings?.location || t('events.locationWait')}</p>
                     </div>
                   </div>
                 </div>
@@ -308,10 +313,10 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
                   <div>
                     <h3 className="text-lg md:text-2xl font-black font-oswald uppercase italic text-slate-900 flex items-center gap-3">
                       <Trophy className="w-5 h-5 md:w-6 md:h-6 text-amber-500" />
-                      Daftar Juara Tiap Kategori
+                      {t('info.champions')}
                     </h3>
                     <p className="text-[10px] md:text-xs font-bold text-slate-500 uppercase tracking-widest mt-1">
-                      Hasil Podium Resmi Turnamen
+                      {t('info.officialPodium')}
                     </p>
                   </div>
                   {onViewMedalStandings && (
@@ -321,7 +326,7 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
                       className="px-4 py-2 bg-slate-900 hover:bg-arcus-red text-white rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-2 transition-all shadow-sm shrink-0"
                     >
                       <Award className="w-3.5 h-3.5 text-amber-400" />
-                      Klasemen Medali (Daerah / Klub)
+                      {t('info.medalStandings')}
                     </button>
                   )}
 
@@ -336,7 +341,7 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
                             : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-900'
                         }`}
                       >
-                        Semua ({categoryChampions.length})
+                        {t('common.all')} ({categoryChampions.length})
                       </button>
                       {categoryChampions.map(c => (
                         <button
@@ -451,26 +456,27 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
             <div className="bg-white rounded-3xl p-4 md:p-10 border border-slate-100 shadow-sm">
               <h3 className="text-lg md:text-2xl font-black font-oswald uppercase italic text-slate-900 mb-4 md:mb-8 flex items-center gap-3">
                 <Target className="w-4 h-4 md:w-6 md:h-6 text-arcus-red" />
-                Kategori Lomba
+                {t('info.categories')}
               </h3>
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-2 gap-1.5 md:gap-4">
                 {event?.settings?.categoryConfigs && Object.keys(event.settings.categoryConfigs || {}).filter(c => c !== CategoryType.OFFICIAL).length > 0 ? (
-                  Object.keys(event.settings.categoryConfigs || {})
-                    .filter(cat => cat !== CategoryType.OFFICIAL)
-                    .map((cat) => (
+                  sortCategoriesByAge(
+                    Object.keys(event.settings.categoryConfigs || {}).filter(cat => cat !== CategoryType.OFFICIAL),
+                    event.settings?.categoryConfigs
+                  ).map((cat) => (
                       <div key={cat} className="flex items-center justify-between p-2 md:p-4 bg-slate-50 rounded-lg md:rounded-2xl border border-slate-100 group hover:border-arcus-red transition-all">
                       <div className="flex items-center gap-1.5 md:gap-3">
                         <div className="w-6 h-6 md:w-8 md:h-8 bg-white rounded flex items-center justify-center text-slate-900 text-[8px] md:text-[10px] font-black font-oswald italic group-hover:bg-arcus-red group-hover:text-white transition-all shrink-0">
                           {cat.split('_')[0]}
                         </div>
-                        <span className="text-[7px] md:text-[10px] font-black text-slate-900 uppercase tracking-tight line-clamp-1 md:line-clamp-2 leading-none md:leading-tight">{CATEGORY_LABELS[cat] || cat}</span>
+                        <span className="text-[7px] md:text-[10px] font-black text-slate-900 uppercase tracking-tight line-clamp-1 md:line-clamp-2 leading-none md:leading-tight">{getCategoryDisplayName(cat, event.settings?.categoryConfigs, lang)}</span>
                       </div>
                       <ChevronRight className="w-2.5 h-2.5 text-slate-600 group-hover:text-arcus-red hidden sm:block" />
                     </div>
                   ))
                 ) : (
                   <div className="col-span-full p-8 text-center bg-slate-50 rounded-[2rem] border border-dashed border-slate-200">
-                    <p className="text-[10px] font-black text-slate-700 uppercase tracking-widest">Belum Ada Kategori Lomba</p>
+                    <p className="text-[10px] font-black text-slate-700 uppercase tracking-widest">{t('info.noCategories')}</p>
                   </div>
                 )}
               </div>
@@ -481,7 +487,7 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
               <div className="bg-white rounded-3xl p-6 md:p-10 border border-slate-100 shadow-sm space-y-6 md:space-y-8">
                 <h3 className="text-lg md:text-2xl font-black font-oswald uppercase italic text-slate-900 flex items-center gap-3">
                   <Clock className="w-4 h-4 md:w-6 md:h-6 text-arcus-red" />
-                  Rundown &amp; Jadwal Tanding
+                  {t('info.rundown')}
                 </h3>
                 
                 <div className="overflow-hidden border border-slate-100 rounded-2xl md:rounded-[2rem]">
@@ -543,13 +549,13 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
               <div className="flex items-center justify-between mb-8">
                 <h3 className="text-lg md:text-2xl font-black font-oswald uppercase italic text-slate-900 flex items-center gap-3">
                   <Users className="w-4 h-4 md:w-6 md:h-6 text-arcus-red" />
-                  Daftar Peserta
+                  {t('info.participantsList')}
                 </h3>
                 <button 
                   onClick={onViewParticipants}
                   className="text-[10px] font-black uppercase tracking-widest text-arcus-red hover:text-slate-900 transition-colors flex items-center gap-2"
                 >
-                  Lihat Semua <ChevronRight className="w-4 h-4" />
+                  {t('info.viewAll')} <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
 
@@ -573,16 +579,16 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
                       <div className="flex items-center gap-2">
                         <div className="hidden md:block">
                           <span className="px-3 py-1 bg-white border border-slate-200 rounded-lg text-[8px] font-black text-slate-700 uppercase tracking-widest">
-                            {CATEGORY_LABELS[archer.category as CategoryType] || archer.category}
+                            {getCategoryDisplayName(archer.category as CategoryType, event.settings?.categoryConfigs, lang)}
                           </span>
                         </div>
                         {['APPROVED', 'PAID', 'CONFIRMED'].includes((archer.status || 'PENDING').toUpperCase()) ? (
                           <span className="px-2 py-1 bg-emerald-50 text-emerald-600 border border-emerald-100 rounded text-[7px] md:text-[8px] font-black uppercase tracking-wider flex items-center gap-1">
-                            <CheckCircle2 className="w-1.5 h-1.5 md:w-2 md:h-2" /> TERVERIFIKASI
+                            <CheckCircle2 className="w-1.5 h-1.5 md:w-2 md:h-2" /> {t('common.verified').toUpperCase()}
                           </span>
                         ) : (
                           <span className="px-2 py-1 bg-amber-50 text-amber-600 border border-amber-100 rounded text-[7px] md:text-[8px] font-black uppercase tracking-wider flex items-center gap-1">
-                            <Clock className="w-1.5 h-1.5 md:w-2 md:h-2" /> MENUNGGU
+                            <Clock className="w-1.5 h-1.5 md:w-2 md:h-2" /> {t('common.waiting').toUpperCase()}
                           </span>
                         )}
                       </div>
@@ -613,9 +619,9 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
             {/* Action Card */}
             <div className="bg-white rounded-[2.5rem] md:rounded-[3rem] p-6 md:p-10 border border-slate-100 shadow-xl shadow-slate-200">
               <div className="text-center mb-6 md:mb-8">
-                <p className="text-[8px] md:text-[10px] font-black text-slate-700 uppercase tracking-[0.3em] mb-2">Total Peserta</p>
+                <p className="text-[8px] md:text-[10px] font-black text-slate-700 uppercase tracking-[0.3em] mb-2">{t('info.totalParticipants')}</p>
                 <p className="text-5xl md:text-6xl font-black font-oswald uppercase italic text-slate-900 leading-none">{totalParticipants}</p>
-                <p className="text-[8px] md:text-[9px] font-bold text-arcus-red uppercase tracking-widest mt-2">Atlet Terdaftar</p>
+                <p className="text-[8px] md:text-[9px] font-bold text-arcus-red uppercase tracking-widest mt-2">{t('info.registeredArchers')}</p>
               </div>
               
               <div className="space-y-4">
@@ -625,11 +631,11 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
                       onClick={onRegister}
                       className="w-full py-5 bg-arcus-red text-white rounded-[2rem] font-black font-oswald uppercase italic text-xl hover:bg-slate-900 transition-all shadow-xl shadow-arcus-red/20 flex items-center justify-center gap-3 active:scale-[0.98]"
                     >
-                      Daftar Sekarang
+                      {t('events.registerNow')}
                     </button>
                     {event.settings?.registrationDeadline && (
                       <p className="text-[9px] font-black text-slate-700 uppercase tracking-widest text-center">
-                        Batas Akhir: {safeFormatDateTime(event.settings?.registrationDeadline)}
+                        {t('events.deadline')}: {safeFormatDateTime(event.settings?.registrationDeadline)}
                       </p>
                     )}
                   </>
@@ -637,20 +643,20 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
                   <div className="space-y-3">
                     <div className="w-full py-5 bg-slate-900 text-amber-400 rounded-[2rem] font-black font-oswald uppercase italic text-xl text-center shadow-md flex items-center justify-center gap-2">
                       <CheckCircle2 className="w-5 h-5 text-amber-400" />
-                      Event Telah Selesai
+                      {t('events.regFinished')}
                     </div>
                     <p className="text-[9px] font-black text-slate-500 uppercase tracking-widest text-center">
-                      Waktu pelaksanaan event telah berakhir ({event.settings?.eventDate || 'Selesai'})
+                      {t('events.endedAt')} ({event.settings?.eventDate || t('events.finishedBadge')})
                     </p>
                   </div>
                 ) : (
                   <div className="space-y-3">
                     <div className="w-full py-5 bg-rose-50 border border-rose-200 text-rose-700 rounded-[2rem] font-black font-oswald uppercase italic text-xl text-center">
-                      Pendaftaran Ditutup
+                      {t('events.regClosed')}
                     </div>
                     <p className="text-[9px] font-black text-rose-600 uppercase tracking-widest text-center flex items-center justify-center gap-1.5">
                       <Clock className="w-3.5 h-3.5 shrink-0" />
-                      Batas waktu pendaftaran online sudah berakhir ({event.settings?.registrationDeadline ? safeFormatDateTime(event.settings.registrationDeadline) : 'Waktu Lewat'})
+                      {t('events.regClosed')} ({event.settings?.registrationDeadline ? safeFormatDateTime(event.settings.registrationDeadline) : ''})
                     </p>
                   </div>
                 )}
@@ -660,7 +666,7 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
                   className="w-full py-5 bg-slate-900 border border-slate-800 text-white hover:bg-arcus-red hover:border-arcus-red rounded-[2rem] font-black font-oswald uppercase italic text-xl transition-all shadow-xl flex items-center justify-center gap-3 active:scale-[0.98]"
                 >
                   <Trophy className="w-5 h-5 text-amber-400" />
-                  Live Score &amp; Bagan Aduan
+                  {t('events.liveScoreBtn')}
                 </button>
 
                 {onViewMedalStandings && (
@@ -670,7 +676,7 @@ export default function EventInfo({ event, onBack, onRegister, onShare, onViewPa
                     className="w-full py-4 bg-gradient-to-r from-amber-50 to-yellow-50 border-2 border-amber-300 text-slate-900 hover:bg-amber-400 hover:border-amber-400 rounded-[2rem] font-black font-oswald uppercase italic text-lg transition-all shadow-sm flex items-center justify-center gap-2.5 active:scale-[0.98]"
                   >
                     <Medal className="w-5 h-5 text-amber-600" />
-                    Klasemen Medali (Daerah / Klub)
+                    {t('info.medalStandings')}
                   </button>
                 )}
 

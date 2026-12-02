@@ -6,24 +6,37 @@ import {
   Link as LinkIcon, Info, Hash, Repeat, Compass, Layers, 
   Users as UsersIcon, AlertTriangle, AlertCircle, ShieldCheck, Zap, ToggleRight, ToggleLeft,
   FileDown, ExternalLink, HelpCircle, Check, ChevronLeft, Smartphone, Clock, Swords, Monitor,
-  Heart, Youtube, Video, Crosshair, Scale, Sliders, Award, Medal, Printer, GitBranch, Share2, Receipt, RefreshCw, Sparkles, Phone
+  Heart, Youtube, Video, Crosshair, Scale, Sliders, Award, Medal, Printer, GitBranch, Share2, Receipt, RefreshCw, Sparkles, Phone, Lock
 } from 'lucide-react';
-import { TournamentSettings, CategoryType, TargetType, PaymentMethod, ScorerAccess, CategoryConfig, Sponsorship, Archer, ParticipantRegistration, GlobalSettings, RundownItem, ArcheryEvent, AutoTargetConfig, AutoTargetModel, TargetFillOrder, TargetAssignTrigger, CategoryTargetBlock } from '../types';
-import { CATEGORY_LABELS, TARGET_LABELS, getCategoryDisplayName } from '../constants';
+import { TournamentSettings, CategoryType, TargetType, PaymentMethod, ScorerAccess, CategoryConfig, Sponsorship, Archer, ParticipantRegistration, GlobalSettings, RundownItem, ArcheryEvent, AutoTargetConfig, AutoTargetModel, TargetFillOrder, TargetAssignTrigger, CategoryTargetBlock, TournamentArcheryType, ModernDivision, ModernAgeClass, ModernTeamSource, ModernTournamentConfig } from '../types';
+import { CATEGORY_LABELS, TARGET_LABELS, getCategoryDisplayName, sortCategoriesByAge } from '../constants';
 import { tryRecoverJSON, mergeTournamentSettings, findCategoryConfig } from '../lib/firestoreUtils';
 import { resolveGoogleDriveUrl, uploadImageAsset } from '../lib/photoService';
+import {
+  MODERN_DIVISION_LABELS,
+  MODERN_AGE_LABELS,
+  MODERN_TEAM_SOURCE_LABELS,
+  generateModernCategoryConfigs,
+  getDefaultModernTournamentConfig,
+  getDefaultWADistance,
+  isModernWACategory,
+  isTeamCategory,
+  getSetSystemTargetPoints
+} from '../lib/worldArcheryPresets';
 import ArcherList from './ArcherList';
 import OfficialList from './OfficialList';
 import PrintRoundReportModal from './PrintRoundReportModal';
 import PrintScoreSheetsModal from './PrintScoreSheetsModal';
 import PrintEliminationSheetsModal from './PrintEliminationSheetsModal';
 import PrintCertificateModal from './PrintCertificateModal';
+import ArcheryTimerPanel from './ArcheryTimerPanel';
 import { getGoogleMapsUrl } from '../lib/mapsHelper';
 import { TechnicalSupportCard, TechnicalSupportModeBanner } from './TechnicalSupportCard';
 import { isSupportAccessActive } from '../lib/supportAccess';
 import { generateDefaultCategoryBlocks, reallocateAllParticipants } from '../lib/targetAllocation';
 import { isRegistrationDeadlinePassed, isEventFinished, safeFormatDateTime } from '../lib/dateUtils';
 import { toast } from 'sonner';
+import { useTranslation } from '../lib/i18n';
 
 export const getDefaultHighestScores = (targetType?: TargetType): { high1: string; high2: string } => {
   switch (targetType) {
@@ -114,6 +127,7 @@ const AdminPanel: React.FC<Props> = ({
   globalSettings,
   isSuperAdmin = false 
 }) => {
+  const { t } = useTranslation();
   const [showPrintReportModal, setShowPrintReportModal] = useState(false);
   const [showPrintScoreSheetsModal, setShowPrintScoreSheetsModal] = useState(false);
   const [showPrintEliminationModal, setShowPrintEliminationModal] = useState(false);
@@ -171,7 +185,29 @@ const AdminPanel: React.FC<Props> = ({
     }
   }, [localSettings, eventId, isDirty]);
 
-  const [activeTab, setActiveTab] = useState<'INFO' | 'CATEGORIES' | 'PARTICIPANTS' | 'SCORING' | 'PAYMENT' | 'SCORERS' | 'SPONSORSHIP' | 'RUNDOWN'>('INFO');
+  const [activeTab, setActiveTabState] = useState<'INFO' | 'CATEGORIES' | 'RUNDOWN' | 'PARTICIPANTS' | 'SCORING' | 'ARCHERY_TIMER' | 'CERTIFICATES_CARDS' | 'PAYMENT' | 'SCORERS' | 'SPONSORSHIP'>(() => {
+    try {
+      const savedTab = sessionStorage.getItem(`admin_active_tab_${eventId}`);
+      if (savedTab && ['INFO', 'CATEGORIES', 'RUNDOWN', 'PARTICIPANTS', 'SCORING', 'ARCHERY_TIMER', 'CERTIFICATES_CARDS', 'PAYMENT', 'SCORERS', 'SPONSORSHIP'].includes(savedTab)) {
+        return savedTab as any;
+      }
+    } catch {}
+    return 'INFO';
+  });
+
+  const setActiveTab = (tab: 'INFO' | 'CATEGORIES' | 'RUNDOWN' | 'PARTICIPANTS' | 'SCORING' | 'ARCHERY_TIMER' | 'CERTIFICATES_CARDS' | 'PAYMENT' | 'SCORERS' | 'SPONSORSHIP') => {
+    setActiveTabState(tab);
+    try {
+      sessionStorage.setItem(`admin_active_tab_${eventId}`, tab);
+    } catch {}
+  };
+
+  const handleExitAdminPanel = () => {
+    try {
+      sessionStorage.removeItem(`admin_active_tab_${eventId}`);
+    } catch {}
+    onBack();
+  };
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showUploadGuide, setShowUploadGuide] = useState(false);
@@ -179,7 +215,6 @@ const AdminPanel: React.FC<Props> = ({
   const [showDraftConfirm, setShowDraftConfirm] = useState(false);
   const [showModeConfirm, setShowModeConfirm] = useState<{ isOpen: boolean; next: boolean; msg: string }>({ isOpen: false, next: false, msg: '' });
   const [showUnsavedConfirm, setShowUnsavedConfirm] = useState(false);
-  const [showTimerModal, setShowTimerModal] = useState(false);
   const [showAddCustomCategoryModal, setShowAddCustomCategoryModal] = useState(false);
   const [customCatForm, setCustomCatForm] = useState<{
     name: string;
@@ -535,7 +570,7 @@ const AdminPanel: React.FC<Props> = ({
       {/* Super Admin Support Mode Banner */}
       <TechnicalSupportModeBanner 
         settings={localSettings} 
-        onExit={onBack} 
+        onExit={handleExitAdminPanel} 
         onRevokeAccess={() => updateSettings({ technicalSupport: { enabled: false, expiresAt: Date.now() } })} 
         isSuperAdmin={isSuperAdmin} 
       />
@@ -545,7 +580,7 @@ const AdminPanel: React.FC<Props> = ({
         <div className="fixed top-32 left-1/2 -translate-x-1/2 z-[200] animate-in slide-in-from-top-4 duration-300">
           <div className="bg-emerald-600 text-white px-8 py-4 rounded-[2rem] shadow-2xl flex items-center gap-4 border border-white/20">
             <Check className="w-6 h-6" />
-            <span className="text-sm font-black uppercase tracking-widest">Pengaturan Berhasil Disimpan</span>
+            <span className="text-sm font-black uppercase tracking-widest">{t('admin.savedToast')}</span>
           </div>
         </div>
       )}
@@ -558,7 +593,7 @@ const AdminPanel: React.FC<Props> = ({
                 if (isDirty) {
                   setShowUnsavedConfirm(true);
                 } else {
-                  onBack();
+                  handleExitAdminPanel();
                 }
               }}
               className="w-9 h-9 md:w-11 md:h-11 flex items-center justify-center bg-white border border-slate-100 rounded-lg text-slate-700 hover:text-arcus-red transition-all shadow-sm"
@@ -568,22 +603,31 @@ const AdminPanel: React.FC<Props> = ({
             <div className="flex flex-col">
               <div className="flex items-center gap-2">
                 <h1 className="text-lg md:text-xl font-black font-oswald uppercase italic leading-none tracking-tighter text-slate-900">
-                  {isPractice ? 'KONFIGURASI' : 'KONTROL'}
+                  {isPractice ? t('admin.titleConfig') : t('admin.titleControl')}
                 </h1>
                 {isDirty && (
                   <span className="bg-amber-100 text-amber-700 text-[6px] md:text-[7px] font-black px-1 py-0.5 rounded uppercase tracking-widest border border-amber-200 animate-pulse">
-                    UNSAVED
+                    {t('admin.unsaved')}
                   </span>
                 )}
                 {!isPractice && (
                   <div className={`px-1.5 py-0.5 rounded text-[6px] md:text-[7px] font-black uppercase tracking-widest border ${localSettings.isActivated !== false ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-orange-100 text-orange-700 border-orange-200'}`}>
-                    {localSettings.isActivated !== false ? 'AKTIF' : 'PENDING'}
+                    {localSettings.isActivated !== false ? t('common.active').toUpperCase() : t('common.pending').toUpperCase()}
+                  </div>
+                )}
+                {!isPractice && (
+                  <div className={`px-2 py-0.5 rounded text-[6px] md:text-[7px] font-black uppercase tracking-widest border ${
+                    localSettings.archeryType === 'MODERN_WA'
+                      ? 'bg-sky-50 text-sky-800 border-sky-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}>
+                    {localSettings.archeryType === 'MODERN_WA' ? 'MODERN ARCHERY (WA)' : 'TRADISIONAL'}
                   </div>
                 )}
                 {!isPractice && isSupportAccessActive(localSettings.technicalSupport) && (
                   <div className="px-1.5 py-0.5 rounded text-[6px] md:text-[7px] font-black uppercase tracking-widest border bg-amber-100 text-amber-800 border-amber-300 flex items-center gap-1">
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                    BANTUAN AKTIF
+                    {t('admin.supportActive')}
                   </div>
                 )}
               </div>
@@ -593,17 +637,17 @@ const AdminPanel: React.FC<Props> = ({
             </div>
           </div>
           
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap justify-end">
             {onManageFinance && !isPractice && (
               <button 
                 type="button"
                 onClick={onManageFinance}
                 className="px-3.5 md:px-5 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-[8px] md:text-[9px] font-black uppercase tracking-widest flex items-center gap-2 text-emerald-800 hover:bg-emerald-100 hover:border-emerald-300 transition-all active:scale-95 shadow-xs"
-                title="Lihat Rekap Keuangan & Verifikasi Bukti Transfer"
+                title={t('admin.financeBtn')}
               >
                 <Receipt className="w-3.5 h-3.5 text-emerald-600" />
-                <span className="hidden sm:inline">KEUANGAN & BUKTI</span>
-                <span className="sm:hidden">BUKTI</span>
+                <span className="hidden sm:inline">{t('admin.financeBtn')}</span>
+                <span className="sm:hidden">{t('admin.financeShort')}</span>
               </button>
             )}
             {onShare && !isPractice && (
@@ -611,10 +655,10 @@ const AdminPanel: React.FC<Props> = ({
                 type="button"
                 onClick={onShare}
                 className="px-3.5 md:px-5 py-2.5 bg-white border border-slate-200 rounded-xl text-[8px] md:text-[9px] font-black uppercase tracking-widest flex items-center gap-2 text-slate-700 hover:text-arcus-red hover:border-red-200 transition-all active:scale-95 shadow-sm"
-                title="Bagikan Event"
+                title={t('admin.shareBtn')}
               >
                 <Share2 className="w-3.5 h-3.5 text-arcus-red" />
-                <span className="hidden sm:inline">BAGIKAN</span>
+                <span className="hidden sm:inline">{t('admin.shareBtn')}</span>
               </button>
             )}
             {onOpenTV && (
@@ -622,21 +666,21 @@ const AdminPanel: React.FC<Props> = ({
                 onClick={onOpenTV}
                 className="hidden lg:flex px-6 py-2.5 bg-slate-900 border border-slate-800 rounded-xl text-[8px] md:text-[9px] font-black uppercase tracking-widest items-center gap-3 text-white hover:bg-black transition-all active:scale-95 shadow-lg shadow-slate-200"
               >
-                <Monitor className="w-4 h-4 shadow-sm" /> BIG SCREEN MODE
+                <Monitor className="w-4 h-4 shadow-sm" /> {t('admin.bigScreen')}
               </button>
             )}
             <button 
               onClick={onClear}
               className="hidden sm:flex px-4 py-2.5 text-[8px] font-black uppercase tracking-widest text-slate-600 hover:text-red-600 transition-all font-sans"
             >
-              RESET
+              {t('common.reset').toUpperCase()}
             </button>
             <button 
               onClick={handleSubmit}
               disabled={!isDirty}
               className={`flex-1 md:flex-none px-6 md:px-8 py-2.5 md:py-3 rounded-xl text-[8px] md:text-[9px] font-black uppercase tracking-widest flex items-center justify-center gap-2 md:gap-3 transition-all active:scale-95 ${isDirty ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 cursor-not-allowed'}`}
             >
-              <Save className="w-3.5 h-3.5 md:w-4 md:h-4" /> <span>SIMPAN</span> <span className="hidden sm:inline">KONFIGURASI</span>
+              <Save className="w-3.5 h-3.5 md:w-4 md:h-4" /> <span>{t('admin.saveBtn')}</span> <span className="hidden sm:inline">{t('admin.saveConfig')}</span>
             </button>
           </div>
         </div>
@@ -648,7 +692,7 @@ const AdminPanel: React.FC<Props> = ({
               onClick={() => setActiveTab('INFO')}
               className={`px-3 md:px-4 py-3.5 text-[9px] font-black uppercase tracking-[0.12em] transition-all flex items-center gap-1.5 whitespace-nowrap relative ${activeTab === 'INFO' ? 'text-slate-900' : 'text-slate-600 hover:text-slate-800'}`}
             >
-              <Info className={`w-3.5 h-3.5 ${activeTab === 'INFO' ? 'text-arcus-red' : ''}`} /> <span>INFO EVENT</span>
+              <Info className={`w-3.5 h-3.5 ${activeTab === 'INFO' ? 'text-arcus-red' : ''}`} /> <span>{t('admin.tab.info')}</span>
               {activeTab === 'INFO' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-arcus-red" />}
             </button>
             <button 
@@ -656,7 +700,7 @@ const AdminPanel: React.FC<Props> = ({
               onClick={() => setActiveTab('CATEGORIES')}
               className={`px-3 md:px-4 py-3.5 text-[9px] font-black uppercase tracking-[0.12em] transition-all flex items-center gap-1.5 whitespace-nowrap relative ${activeTab === 'CATEGORIES' ? 'text-slate-900' : 'text-slate-600 hover:text-slate-800'}`}
             >
-              <Trophy className={`w-3.5 h-3.5 ${activeTab === 'CATEGORIES' ? 'text-arcus-red' : ''}`} /> <span>KATEGORI</span>
+              <Trophy className={`w-3.5 h-3.5 ${activeTab === 'CATEGORIES' ? 'text-arcus-red' : ''}`} /> <span>{t('admin.tab.categories')}</span>
               {activeTab === 'CATEGORIES' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-arcus-red" />}
             </button>
             <button 
@@ -664,7 +708,7 @@ const AdminPanel: React.FC<Props> = ({
               onClick={() => setActiveTab('RUNDOWN')}
               className={`px-3 md:px-4 py-3.5 text-[9px] font-black uppercase tracking-[0.12em] transition-all flex items-center gap-1.5 whitespace-nowrap relative ${activeTab === 'RUNDOWN' ? 'text-slate-900' : 'text-slate-600 hover:text-slate-800'}`}
             >
-              <Clock className={`w-3.5 h-3.5 ${activeTab === 'RUNDOWN' ? 'text-arcus-red' : ''}`} /> <span>RUNDOWN</span>
+              <Clock className={`w-3.5 h-3.5 ${activeTab === 'RUNDOWN' ? 'text-arcus-red' : ''}`} /> <span>{t('admin.tab.rundown')}</span>
               {activeTab === 'RUNDOWN' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-arcus-red" />}
             </button>
             <button 
@@ -672,7 +716,7 @@ const AdminPanel: React.FC<Props> = ({
               onClick={() => setActiveTab('PARTICIPANTS')}
               className={`px-3 md:px-4 py-3.5 text-[9px] font-black uppercase tracking-[0.12em] transition-all flex items-center gap-1.5 whitespace-nowrap relative ${activeTab === 'PARTICIPANTS' ? 'text-slate-900' : 'text-slate-600 hover:text-slate-800'}`}
             >
-              <UsersIcon className={`w-3.5 h-3.5 ${activeTab === 'PARTICIPANTS' ? 'text-arcus-red' : ''}`} /> <span>PESERTA</span>
+              <UsersIcon className={`w-3.5 h-3.5 ${activeTab === 'PARTICIPANTS' ? 'text-arcus-red' : ''}`} /> <span>{t('admin.tab.participants')}</span>
               {activeTab === 'PARTICIPANTS' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-arcus-red" />}
             </button>
             <button 
@@ -680,8 +724,16 @@ const AdminPanel: React.FC<Props> = ({
               onClick={() => setActiveTab('SCORING')}
               className={`px-3 md:px-4 py-3.5 text-[9px] font-black uppercase tracking-[0.12em] transition-all flex items-center gap-1.5 whitespace-nowrap relative ${activeTab === 'SCORING' ? 'text-slate-900' : 'text-slate-600 hover:text-slate-800'}`}
             >
-              <TargetIcon className={`w-3.5 h-3.5 ${activeTab === 'SCORING' ? 'text-arcus-red' : ''}`} /> <span>INPUT SKOR</span>
+              <TargetIcon className={`w-3.5 h-3.5 ${activeTab === 'SCORING' ? 'text-arcus-red' : ''}`} /> <span>{t('admin.tab.scoring')}</span>
               {activeTab === 'SCORING' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-arcus-red" />}
+            </button>
+            <button 
+              type="button"
+              onClick={() => setActiveTab('CERTIFICATES_CARDS')}
+              className={`px-3 md:px-4 py-3.5 text-[9px] font-black uppercase tracking-[0.12em] transition-all flex items-center gap-1.5 whitespace-nowrap relative ${activeTab === 'CERTIFICATES_CARDS' ? 'text-slate-900' : 'text-slate-600 hover:text-slate-800'}`}
+            >
+              <Award className={`w-3.5 h-3.5 ${activeTab === 'CERTIFICATES_CARDS' ? 'text-arcus-red' : ''}`} /> <span>{t('admin.tab.certsCards')}</span>
+              {activeTab === 'CERTIFICATES_CARDS' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-arcus-red" />}
             </button>
             {!isPractice && (
               <button 
@@ -689,7 +741,7 @@ const AdminPanel: React.FC<Props> = ({
                 onClick={() => setActiveTab('PAYMENT')}
                 className={`px-3 md:px-4 py-3.5 text-[9px] font-black uppercase tracking-[0.12em] transition-all flex items-center gap-1.5 whitespace-nowrap relative ${activeTab === 'PAYMENT' ? 'text-slate-900' : 'text-slate-600 hover:text-slate-800'}`}
               >
-                <Landmark className={`w-3.5 h-3.5 ${activeTab === 'PAYMENT' ? 'text-arcus-red' : ''}`} /> <span>PEMBAYARAN</span>
+                <Landmark className={`w-3.5 h-3.5 ${activeTab === 'PAYMENT' ? 'text-arcus-red' : ''}`} /> <span>{t('admin.tab.payment')}</span>
                 {activeTab === 'PAYMENT' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-arcus-red" />}
               </button>
             )}
@@ -698,7 +750,7 @@ const AdminPanel: React.FC<Props> = ({
               onClick={() => setActiveTab('SCORERS')}
               className={`px-3 md:px-4 py-3.5 text-[9px] font-black uppercase tracking-[0.12em] transition-all flex items-center gap-1.5 whitespace-nowrap relative ${activeTab === 'SCORERS' ? 'text-slate-900' : 'text-slate-600 hover:text-slate-800'}`}
             >
-              <Smartphone className={`w-3.5 h-3.5 ${activeTab === 'SCORERS' ? 'text-arcus-red' : ''}`} /> <span>PANITIA</span>
+              <Smartphone className={`w-3.5 h-3.5 ${activeTab === 'SCORERS' ? 'text-arcus-red' : ''}`} /> <span>{t('admin.tab.committee')}</span>
               {activeTab === 'SCORERS' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-arcus-red" />}
             </button>
             {!isPractice && (
@@ -707,10 +759,18 @@ const AdminPanel: React.FC<Props> = ({
                 onClick={() => setActiveTab('SPONSORSHIP')}
                 className={`px-3 md:px-4 py-3.5 text-[9px] font-black uppercase tracking-[0.12em] transition-all flex items-center gap-1.5 whitespace-nowrap relative ${activeTab === 'SPONSORSHIP' ? 'text-slate-900' : 'text-slate-600 hover:text-slate-800'}`}
               >
-                <Heart className={`w-3.5 h-3.5 ${activeTab === 'SPONSORSHIP' ? 'text-arcus-red' : ''}`} /> <span>SPONSORSHIP</span>
+                <Heart className={`w-3.5 h-3.5 ${activeTab === 'SPONSORSHIP' ? 'text-arcus-red' : ''}`} /> <span>{t('admin.tab.sponsorship')}</span>
                 {activeTab === 'SPONSORSHIP' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-arcus-red" />}
               </button>
             )}
+            <button 
+              type="button"
+              onClick={() => setActiveTab('ARCHERY_TIMER')}
+              className={`px-3 md:px-4 py-3.5 text-[9px] font-black uppercase tracking-[0.12em] transition-all flex items-center gap-1.5 whitespace-nowrap relative ${activeTab === 'ARCHERY_TIMER' ? 'text-slate-900' : 'text-slate-600 hover:text-slate-800'}`}
+            >
+              <Clock className={`w-3.5 h-3.5 ${activeTab === 'ARCHERY_TIMER' ? 'text-arcus-red' : ''}`} /> <span>{t('admin.tab.timer')}</span>
+              {activeTab === 'ARCHERY_TIMER' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-arcus-red" />}
+            </button>
           </div>
         </div>
       </div>
@@ -773,7 +833,7 @@ const AdminPanel: React.FC<Props> = ({
                   Digital scoring center
                 </span>
                 <h3 className="text-2xl md:text-4xl font-black font-oswald uppercase italic leading-none tracking-tight">
-                  Pusat Penilaian &amp; Rekapitulasi Skor
+                  {t('admin.scoringTitle')}
                 </h3>
                 <p className="text-slate-600 text-xs md:text-sm font-medium leading-relaxed italic">
                   Kelola seluruh pencatatan nilai sesi kualifikasi turnamen Anda dari satu tempat. Gunakan metode input cepat grid untuk rekap massal, atau konsol koreksi jika terdapat kesalahan atau komplain atlet.
@@ -893,14 +953,6 @@ const AdminPanel: React.FC<Props> = ({
                   >
                     <FileText className="w-4 h-4 text-amber-400" /> Lembar Skor
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowPrintCertificateModal(true)}
-                    className="flex-1 py-3 text-center bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-[10px] uppercase tracking-widest rounded-xl transition-all shadow-md active:scale-95 flex items-center justify-center gap-1.5"
-                    title="Cetak & Kustomisasi E-Sertifikat Per Kategori"
-                  >
-                    <Award className="w-4 h-4" /> E-Sertifikat
-                  </button>
                 </div>
               </div>
 
@@ -954,23 +1006,13 @@ const AdminPanel: React.FC<Props> = ({
                   </div>
                 </div>
                 <div className="pt-8 space-y-2">
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={onManageResults}
-                      className="flex-1 py-4 text-center bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[10px] uppercase tracking-widest rounded-xl transition-all shadow-lg active:scale-95"
-                    >
-                      Lihat Hasil &amp; Podium
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowPrintCertificateModal(true)}
-                      className="px-4 py-4 text-center bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[10px] uppercase tracking-widest rounded-xl transition-all shadow-md active:scale-95 flex items-center justify-center gap-1.5"
-                      title="Cetak E-Sertifikat Juara & Peserta"
-                    >
-                      <Award className="w-4 h-4" /> E-Sertifikat
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={onManageResults}
+                    className="w-full py-4 text-center bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[10px] uppercase tracking-widest rounded-xl transition-all shadow-lg active:scale-95"
+                  >
+                    Lihat Hasil &amp; Podium
+                  </button>
                   {onManageMedalStandings && (
                     <button
                       type="button"
@@ -982,45 +1024,183 @@ const AdminPanel: React.FC<Props> = ({
                   )}
                 </div>
               </div>
-
-              {/* Option 7: Tournament Timer & Shooting Clock */}
-              <div className="bg-white hover:bg-slate-50 border border-slate-100 rounded-[2.5rem] p-8 md:p-10 flex flex-col justify-between shadow-sm transition-all hover:shadow-md hover:-translate-y-1 duration-300">
-                <div className="space-y-6">
-                  <div className="w-14 h-14 rounded-2xl bg-teal-50 flex items-center justify-center text-teal-600">
-                    <Clock className="w-7 h-7" />
-                  </div>
-                  <div className="space-y-2">
-                    <h4 className="text-xl font-black font-oswald uppercase italic text-slate-900">
-                      7. Timer &amp; Shooting Clock
-                    </h4>
-                    <p className="text-slate-800 text-xs font-semibold leading-relaxed">
-                      Akses stopwatch terintegrasi &amp; timer official turnamen untuk menghitung durasi tembak atlet (240s / 120s) secara sinkron.
-                    </p>
-                  </div>
-                </div>
-                <div className="pt-8 space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowTimerModal(true)}
-                    className="w-full py-3.5 text-center bg-teal-600 hover:bg-teal-700 text-white font-black text-[10px] uppercase tracking-widest rounded-xl transition-all shadow-md active:scale-95 flex items-center justify-center gap-1.5"
-                  >
-                    <Monitor className="w-4 h-4" /> Sematkan Di Sini
-                  </button>
-                  <a
-                    href="https://ais-pre-ihwvpfbazwbyenzfsn3unw-238734823836.asia-southeast1.run.app/"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="block w-full py-3 text-center border-2 border-slate-200 hover:border-slate-400 text-slate-700 font-black text-[10px] uppercase tracking-widest rounded-xl transition-all active:scale-95 flex items-center justify-center gap-1.5"
-                  >
-                    <ExternalLink className="w-4 h-4" /> Buka Tab Baru
-                  </a>
-                </div>
-              </div>
             </div>
           </div>
         )}
 
-        {activeTab !== 'PARTICIPANTS' && activeTab !== 'SCORING' && (
+        {activeTab === 'ARCHERY_TIMER' && (
+          <ArcheryTimerPanel tournamentName={localSettings.tournamentName} />
+        )}
+
+        {activeTab === 'CERTIFICATES_CARDS' && (() => {
+          const validArchers = archers.filter(a => a && a.category !== CategoryType.OFFICIAL);
+          const checkedInCount = validArchers.filter(a => Boolean(a.checkedIn) && a.status !== 'REJECTED').length;
+          const allowParticipantCert = Boolean(localSettings.certificateConfig?.allowParticipantDownload);
+          const certStyleLabel = (() => {
+            switch (localSettings.certificateConfig?.templateStyle) {
+              case 'MODERN_SPORT': return 'Modern Sport';
+              case 'TRADITIONAL_HERITAGE': return 'Traditional Heritage';
+              case 'MINIMAL_CLEAN': return 'Minimal Clean';
+              case 'CUSTOM_BACKGROUND': return 'Blanko Kustom';
+              case 'ROYAL_GOLD':
+              default: return 'Royal Gold';
+            }
+          })();
+
+          const handleToggleParticipantCert = async () => {
+            const nextVal = !allowParticipantCert;
+            const nextSettings = mergeTournamentSettings(localSettings, {
+              certificateConfig: {
+                ...(localSettings.certificateConfig || { templateStyle: 'ROYAL_GOLD' }),
+                allowParticipantDownload: nextVal
+              }
+            });
+            setLocalSettings(nextSettings);
+            try {
+              localStorage.setItem(`admin_saved_settings_${eventId}`, JSON.stringify(nextSettings));
+              if (localStorage.getItem(`admin_draft_${eventId}`) || isDirty) {
+                localStorage.setItem(`admin_draft_${eventId}`, JSON.stringify(nextSettings));
+              }
+            } catch {}
+            await Promise.resolve(onSave(nextSettings));
+            toast.success(
+              nextVal
+                ? 'Akses download E-Sertifikat mandiri peserta hadir diaktifkan.'
+                : 'Akses download E-Sertifikat mandiri peserta dinonaktifkan.'
+            );
+          };
+
+          return (
+            <div className="animate-in fade-in slide-in-from-bottom-4 duration-300 space-y-6">
+              <div className="bg-slate-900 text-white rounded-3xl p-7 md:p-10 border border-slate-800">
+                <div className="max-w-3xl space-y-2.5">
+                  <p className="text-xs font-bold text-amber-400 tracking-wide">
+                    {t('admin.certsSubtitle')}
+                  </p>
+                  <h2 className="text-2xl md:text-3xl font-black font-oswald uppercase italic tracking-tight text-white">
+                    {t('admin.certsTitle')}
+                  </h2>
+                  <p className="text-slate-300 text-xs md:text-sm leading-relaxed">
+                    Pusat pencetakan dan desain E-Sertifikat juara maupun peserta serta Kartu Tanda Peserta (ID Card) atlet dan official.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+                {/* Kartu 1: Cetak E-Sertifikat */}
+                <div className="bg-white border border-slate-200 rounded-3xl p-6 md:p-8 flex flex-col justify-between gap-6">
+                  <div className="space-y-6">
+                    <div className="flex items-start gap-4">
+                      <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0">
+                        <Award className="w-6 h-6" />
+                      </div>
+                      <div className="space-y-1">
+                        <h3 className="text-xl font-black font-oswald uppercase italic text-slate-900">
+                          Cetak E-Sertifikat
+                        </h3>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Kustomisasi blanko, tanda tangan, nomor sertifikat, dan cetak E-Sertifikat juara podium maupun seluruh peserta (A4 Landscape).
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-slate-100 border-t border-slate-100 text-xs">
+                      <div className="py-3 flex items-center justify-between gap-4">
+                        <span className="text-slate-600 font-medium">Desain Template Aktif</span>
+                        <span className="font-bold text-slate-900">{certStyleLabel}</span>
+                      </div>
+                      <div className="py-3 flex items-center justify-between gap-4">
+                        <span className="text-slate-600 font-medium">Peserta Hadir (Check-In)</span>
+                        <span className="font-mono font-bold tabular-nums text-slate-900">
+                          {checkedInCount} / {validArchers.length} Atlet
+                        </span>
+                      </div>
+                      <div className="py-3 flex items-center justify-between gap-4">
+                        <div>
+                          <span className="text-slate-800 font-semibold block">Unduh Mandiri Peserta Hadir</span>
+                          <span className="text-[11px] text-slate-500">Tampilkan tombol unduh PDF di Daftar Peserta publik</span>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={allowParticipantCert}
+                          onClick={handleToggleParticipantCert}
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
+                            allowParticipantCert ? 'bg-emerald-600' : 'bg-slate-200'
+                          }`}
+                        >
+                          <span
+                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${
+                              allowParticipantCert ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowPrintCertificateModal(true)}
+                    className="w-full py-3.5 px-5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl transition-all active:scale-[0.99] flex items-center justify-center gap-2 shadow-sm whitespace-nowrap"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>Buka Studio &amp; Cetak E-Sertifikat</span>
+                  </button>
+                </div>
+
+                {/* Kartu 2: Cetak Kartu Peserta */}
+                <div className="bg-white border border-slate-200 rounded-3xl p-6 md:p-8 flex flex-col justify-between gap-6">
+                  <div className="space-y-6">
+                    <div className="flex items-start gap-4">
+                      <div className="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 shrink-0">
+                        <CreditCard className="w-6 h-6" />
+                      </div>
+                      <div className="space-y-1">
+                        <h3 className="text-xl font-black font-oswald uppercase italic text-slate-900">
+                          Cetak Kartu Peserta &amp; Official
+                        </h3>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Atur desain ID Card, ukuran cardcase (B1–B4), foto, target &amp; sesi, serta barcode 1D / QR Code untuk cetak massal.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-slate-100 border-t border-slate-100 text-xs">
+                      <div className="py-3 flex items-center justify-between gap-4">
+                        <span className="text-slate-600 font-medium">Total Atlet Siap Cetak</span>
+                        <span className="font-mono font-bold tabular-nums text-slate-900">
+                          {validArchers.length} Atlet
+                        </span>
+                      </div>
+                      <div className="py-3 flex items-center justify-between gap-4">
+                        <span className="text-slate-600 font-medium">Total Official Siap Cetak</span>
+                        <span className="font-mono font-bold tabular-nums text-slate-900">
+                          {officials.length} Official
+                        </span>
+                      </div>
+                      <div className="py-3 flex items-center justify-between gap-4">
+                        <span className="text-slate-600 font-medium">Standar Ukuran &amp; Barcode</span>
+                        <span className="font-semibold text-slate-900">B1 · B2 · B3 · B4 / Barcode 1D &amp; QR</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onManageIdCards?.()}
+                    className="w-full py-3.5 px-5 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all active:scale-[0.99] flex items-center justify-center gap-2 shadow-sm whitespace-nowrap"
+                  >
+                    <CreditCard className="w-4 h-4" />
+                    <span>Buka Studio &amp; Cetak Kartu Peserta</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {activeTab !== 'PARTICIPANTS' && activeTab !== 'SCORING' && activeTab !== 'ARCHERY_TIMER' && activeTab !== 'CERTIFICATES_CARDS' && (
           <form onSubmit={handleSubmit} className="space-y-16">
             {activeTab === 'INFO' && (
             <div className="space-y-12 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -1751,7 +1931,10 @@ const AdminPanel: React.FC<Props> = ({
                           <div
                             onClick={() => {
                               const current = localSettings.autoTargetConfig!;
-                              const activeCats = (Object.keys(localSettings.categoryConfigs || {}) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL);
+                              const activeCats = sortCategoriesByAge(
+                                (Object.keys(localSettings.categoryConfigs || {}) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL),
+                                localSettings.categoryConfigs
+                              );
                               const defaultBlocks = generateDefaultCategoryBlocks(
                                 activeCats.length > 0 ? activeCats : [CategoryType.ADULT_PUTRA, CategoryType.ADULT_PUTRI],
                                 localSettings.totalTargets || 10,
@@ -1813,7 +1996,10 @@ const AdminPanel: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => {
-                                const activeCats = (Object.keys(localSettings.categoryConfigs || {}) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL);
+                                const activeCats = sortCategoriesByAge(
+                                  (Object.keys(localSettings.categoryConfigs || {}) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL),
+                                  localSettings.categoryConfigs
+                                );
                                 const defaultBlocks = generateDefaultCategoryBlocks(
                                   activeCats.length > 0 ? activeCats : [CategoryType.ADULT_PUTRA, CategoryType.ADULT_PUTRI],
                                   localSettings.totalTargets || 10,
@@ -1837,7 +2023,10 @@ const AdminPanel: React.FC<Props> = ({
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                             {(() => {
-                              const cats = (Object.keys(localSettings.categoryConfigs || {}) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL);
+                              const cats = sortCategoriesByAge(
+                                (Object.keys(localSettings.categoryConfigs || {}) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL),
+                                localSettings.categoryConfigs
+                              );
                               const displayCats = cats.length > 0 ? cats : [CategoryType.ADULT_PUTRA, CategoryType.ADULT_PUTRI];
                               const currentBlocks = localSettings.autoTargetConfig?.categoryBlocks || {};
                               const archersPerT = localSettings.autoTargetConfig?.archersPerTarget || localSettings.archersPerTarget || 4;
@@ -1852,7 +2041,7 @@ const AdminPanel: React.FC<Props> = ({
                                   <div key={cat} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
                                     <div className="flex items-center justify-between">
                                       <p className="text-[10px] font-black text-slate-900 uppercase truncate">
-                                        {CATEGORY_LABELS[cat] || cat}
+                                        {getCategoryDisplayName(cat, localSettings.categoryConfigs)}
                                       </p>
                                       <span className="text-[8px] font-bold text-slate-500 bg-white px-2 py-0.5 rounded border">
                                         Kuota: {quota ? `${quota}` : 'Unlimited'}
@@ -2000,7 +2189,10 @@ const AdminPanel: React.FC<Props> = ({
                                   </div>
 
                                   {(() => {
-                                    const cats = (Object.keys(localSettings.categoryConfigs || {}) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL);
+                                    const cats = sortCategoriesByAge(
+                                      (Object.keys(localSettings.categoryConfigs || {}) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL),
+                                      localSettings.categoryConfigs
+                                    );
                                     const displayCats = cats.length > 0 ? cats : [CategoryType.ADULT_PUTRA, CategoryType.ADULT_PUTRI];
                                     const totalT = localSettings.totalTargets || 10;
                                     const archersPerT = localSettings.autoTargetConfig?.archersPerTarget || 4;
@@ -2251,14 +2443,355 @@ const AdminPanel: React.FC<Props> = ({
               )}
             </div>
 
+          {/* Section: Event Archery Mode & Modern WA Builder */}
+          {!isPractice && (() => {
+            const currentArcheryType: TournamentArcheryType = localSettings.archeryType === 'MODERN_WA' ? 'MODERN_WA' : 'TRADITIONAL';
+            const modernConf: ModernTournamentConfig = localSettings.modernConfig || getDefaultModernTournamentConfig();
+
+            const updateModernConf = (patch: Partial<ModernTournamentConfig>) => {
+              const nextConf = { ...modernConf, ...patch };
+              updateSettings({ modernConfig: nextConf });
+            };
+
+            const toggleDivision = (div: ModernDivision) => {
+              const exists = modernConf.divisions.includes(div);
+              const nextDivs = exists
+                ? modernConf.divisions.filter(d => d !== div)
+                : [...modernConf.divisions, div];
+              if (nextDivs.length === 0) {
+                toast.error('Pilih minimal 1 divisi panahan.');
+                return;
+              }
+              updateModernConf({ divisions: nextDivs });
+            };
+
+            const toggleAgeClass = (age: ModernAgeClass) => {
+              const exists = modernConf.ageClasses.includes(age);
+              const nextAges = exists
+                ? modernConf.ageClasses.filter(a => a !== age)
+                : [...modernConf.ageClasses, age];
+              if (nextAges.length === 0) {
+                toast.error('Pilih minimal 1 kelompok usia.');
+                return;
+              }
+              updateModernConf({ ageClasses: nextAges });
+            };
+
+            const handleApplyModernPreset = () => {
+              const generated = generateModernCategoryConfigs(modernConf, localSettings.categoryConfigs);
+              // Keep non-WA custom categories if organizer intentionally added any
+              const nextConfigs: Record<string, CategoryConfig> = {};
+              Object.entries(localSettings.categoryConfigs || {}).forEach(([k, v]) => {
+                if (v?.isCustom || k === CategoryType.OFFICIAL) {
+                  nextConfigs[k] = v;
+                }
+              });
+              Object.assign(nextConfigs, generated);
+              updateSettings({
+                archeryType: 'MODERN_WA',
+                modernConfig: modernConf,
+                categoryConfigs: nextConfigs,
+                totalArrows: modernConf.isIndoor ? 30 : 72,
+                arrowsPerEnd: modernConf.isIndoor ? 3 : 6,
+                totalEnds: modernConf.isIndoor ? 10 : 12
+              });
+              toast.success(`Berhasil menerapkan ${Object.keys(generated).length} kategori Modern Archery (Standar World Archery).`);
+            };
+
+            const handleSwitchArcheryMode = (targetMode: TournamentArcheryType) => {
+              if (targetMode === currentArcheryType) return;
+              if (targetMode === 'MODERN_WA') {
+                const nextConf = localSettings.modernConfig || getDefaultModernTournamentConfig();
+                const hasExistingModern = Object.keys(localSettings.categoryConfigs || {}).some(k => k.startsWith('WA_'));
+                const nextConfigs = hasExistingModern
+                  ? localSettings.categoryConfigs
+                  : generateModernCategoryConfigs(nextConf, localSettings.categoryConfigs);
+                updateSettings({
+                  archeryType: 'MODERN_WA',
+                  modernConfig: nextConf,
+                  categoryConfigs: nextConfigs
+                });
+                toast.success('Mode event dialihkan ke Modern Archery (Standar World Archery).');
+              } else {
+                updateSettings({ archeryType: 'TRADITIONAL' });
+                toast.success('Mode event dialihkan ke Tradisional Archery (Pengaturan Fleksibel).');
+              }
+            };
+
+            return (
+              <div className="space-y-6">
+                <div className="bg-white rounded-[2rem] border border-slate-200 p-6 md:p-8 shadow-sm space-y-5">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+                    <div className="flex items-start gap-3">
+                      <div className={`p-2.5 rounded-xl ${currentArcheryType === 'MODERN_WA' ? 'bg-sky-50 text-sky-700' : 'bg-amber-50 text-amber-700'}`}>
+                        <Scale className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h3 className="text-lg md:text-xl font-black font-oswald uppercase italic text-slate-900">
+                          Jenis Panahan &amp; Regulasi Turnamen
+                        </h3>
+                        <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mt-0.5">
+                          {currentArcheryType === 'MODERN_WA'
+                            ? 'Modern Archery: Aturan World Archery (Set System/Compound, 10+X/X, Shoot-Off, Auto-BYE) terkunci otomatis.'
+                            : 'Tradisional Archery: Seluruh aturan target, tie-break, penyaringan skor, dan sistem aduan fleksibel.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0 self-start">
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchArcheryMode('MODERN_WA')}
+                        className={`px-3.5 py-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all ${
+                          currentArcheryType === 'MODERN_WA'
+                            ? 'bg-sky-600 text-white shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        1. Modern Archery (WA)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchArcheryMode('TRADITIONAL')}
+                        className={`px-3.5 py-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all ${
+                          currentArcheryType === 'TRADITIONAL'
+                            ? 'bg-slate-900 text-white shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        2. Tradisional Archery
+                      </button>
+                    </div>
+                  </div>
+
+                  {currentArcheryType === 'MODERN_WA' && (
+                    <div className="space-y-6 bg-slate-50 p-5 md:p-6 rounded-2xl border border-slate-200">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                        <div>
+                          <h4 className="text-sm font-black font-oswald uppercase italic text-slate-900">
+                            Builder Divisi, Kategori Usia &amp; Beregu Modern Archery
+                          </h4>
+                          <p className="text-[10px] font-semibold text-slate-600">
+                            Pilih divisi, kelas usia, nomor beregu, serta jarak lapangan (Default WA atau Indoor/Kustom).
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 bg-sky-100 text-sky-900 border border-sky-200 rounded text-[9px] font-black uppercase tracking-wider self-start">
+                          <Lock className="w-3 h-3 inline mr-1 -mt-0.5" /> Regulasi WA Terkunci
+                        </span>
+                      </div>
+
+                      {/* 1. Pilih Divisi */}
+                      <div className="space-y-2">
+                        <span className="text-[10px] font-black text-slate-900 uppercase tracking-widest block">
+                          1. Divisi yang Dipertandingkan:
+                        </span>
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                          {(Object.keys(MODERN_DIVISION_LABELS) as ModernDivision[]).map(div => {
+                            const selected = modernConf.divisions.includes(div);
+                            return (
+                              <button
+                                key={div}
+                                type="button"
+                                onClick={() => toggleDivision(div)}
+                                className={`p-3 rounded-xl border text-left transition-all flex items-center justify-between gap-2 ${
+                                  selected
+                                    ? 'bg-sky-600 border-sky-700 text-white shadow-sm'
+                                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                                }`}
+                              >
+                                <div>
+                                  <p className="text-xs font-black uppercase">{MODERN_DIVISION_LABELS[div]}</p>
+                                  <p className={`text-[9px] font-semibold ${selected ? 'text-sky-100' : 'text-slate-500'}`}>
+                                    {div === 'COMPOUND' ? 'Aduan: Total Skor (50m)' : 'Aduan: Set System 2-1-0'}
+                                  </p>
+                                </div>
+                                <div className={`w-5 h-5 rounded flex items-center justify-center shrink-0 ${selected ? 'bg-white text-sky-700' : 'bg-slate-100 text-slate-400'}`}>
+                                  <Check className="w-3.5 h-3.5" />
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* 2. Pilih Kategori Usia */}
+                      <div className="space-y-2">
+                        <span className="text-[10px] font-black text-slate-900 uppercase tracking-widest block">
+                          2. Kelompok Usia yang Dipertandingkan:
+                        </span>
+                        <div className="flex flex-wrap gap-2">
+                          {(Object.keys(MODERN_AGE_LABELS) as ModernAgeClass[]).map(age => {
+                            const selected = modernConf.ageClasses.includes(age);
+                            return (
+                              <button
+                                key={age}
+                                type="button"
+                                onClick={() => toggleAgeClass(age)}
+                                className={`px-4 py-2.5 rounded-xl border text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
+                                  selected
+                                    ? 'bg-slate-900 border-slate-900 text-white shadow-sm'
+                                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                                }`}
+                              >
+                                <span>{MODERN_AGE_LABELS[age]}</span>
+                                {selected && <Check className="w-3.5 h-3.5 text-emerald-400" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* 3. Format Pertandingan (Individual, Beregu Putra/Putri, Mixed Team) */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="space-y-2">
+                          <span className="text-[10px] font-black text-slate-900 uppercase tracking-widest block">
+                            3. Nomor Pertandingan (Perorangan &amp; Beregu):
+                          </span>
+                          <div className="space-y-2">
+                            <label className="flex items-center justify-between p-3 bg-white rounded-xl border border-slate-200 cursor-pointer hover:border-slate-300">
+                              <div>
+                                <p className="text-xs font-black text-slate-900 uppercase">Perorangan Putra &amp; Putri</p>
+                                <p className="text-[9px] text-slate-500 font-semibold">Nomor individu standar (Target 6 poin untuk Set System)</p>
+                              </div>
+                              <input
+                                type="checkbox"
+                                checked={modernConf.includeIndividual}
+                                onChange={e => updateModernConf({ includeIndividual: e.target.checked })}
+                                className="w-4 h-4 accent-sky-600"
+                              />
+                            </label>
+                            <label className="flex items-center justify-between p-3 bg-white rounded-xl border border-slate-200 cursor-pointer hover:border-slate-300">
+                              <div>
+                                <p className="text-xs font-black text-slate-900 uppercase">Beregu Putra &amp; Beregu Putri (Team 3 Atlet)</p>
+                                <p className="text-[9px] text-slate-500 font-semibold">Tim 3 pemanah putra / 3 pemanah putri (Set System target 5 poin)</p>
+                              </div>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(modernConf.includeTeamPutraPutri)}
+                                onChange={e => updateModernConf({ includeTeamPutraPutri: e.target.checked })}
+                                className="w-4 h-4 accent-sky-600"
+                              />
+                            </label>
+                            <label className="flex items-center justify-between p-3 bg-white rounded-xl border border-slate-200 cursor-pointer hover:border-slate-300">
+                              <div>
+                                <p className="text-xs font-black text-slate-900 uppercase">Beregu Campuran (Mixed Team: 1 Pa + 1 Pi)</p>
+                                <p className="text-[9px] text-slate-500 font-semibold">Pasangan 1 pemanah putra &amp; 1 pemanah putri (Set System target 5 poin)</p>
+                              </div>
+                              <input
+                                type="checkbox"
+                                checked={modernConf.includeMixedTeam}
+                                onChange={e => updateModernConf({ includeMixedTeam: e.target.checked })}
+                                className="w-4 h-4 accent-sky-600"
+                              />
+                            </label>
+                          </div>
+                        </div>
+
+                        {/* 4. Sumber Tim & Fleksibilitas Jarak Lapangan */}
+                        <div className="space-y-4">
+                          {(modernConf.includeTeamPutraPutri || modernConf.includeMixedTeam) && (
+                            <div className="space-y-1.5">
+                              <span className="text-[10px] font-black text-slate-900 uppercase tracking-widest block">
+                                4. Sumber Tim Beregu &amp; Campuran:
+                              </span>
+                              <select
+                                value={modernConf.teamSource || 'REGISTERED_TEAM'}
+                                onChange={e => updateModernConf({ teamSource: e.target.value as ModernTeamSource })}
+                                className="w-full p-3 bg-white border border-slate-200 rounded-xl text-xs font-black text-slate-900 focus:border-sky-600 outline-none"
+                              >
+                                {(Object.keys(MODERN_TEAM_SOURCE_LABELS) as ModernTeamSource[]).map(src => (
+                                  <option key={src} value={src}>{MODERN_TEAM_SOURCE_LABELS[src]}</option>
+                                ))}
+                              </select>
+                              <p className="text-[9px] text-slate-600 font-semibold">
+                                {(modernConf.teamSource || 'REGISTERED_TEAM') === 'REGISTERED_TEAM'
+                                  ? 'Peserta mendaftarkan tim beregu lewat tab Pendaftaran Khusus Beregu.'
+                                  : 'Tim dibentuk otomatis dari gabungan skor kualifikasi 3/2 pemanah terbaik per Klub/Daerah.'}
+                              </p>
+                            </div>
+                          )}
+
+                          <div className="space-y-2 p-3.5 bg-white rounded-xl border border-slate-200">
+                            <span className="text-[10px] font-black text-slate-900 uppercase tracking-widest block">
+                              Pengaturan Jarak &amp; Lapangan (Indoor / Keterbatasan Lahan):
+                            </span>
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => updateModernConf({ isIndoor: false })}
+                                className={`py-2 px-3 rounded-lg text-[10px] font-black uppercase border transition-all ${
+                                  !modernConf.isIndoor
+                                    ? 'bg-slate-900 border-slate-900 text-white'
+                                    : 'bg-slate-50 border-slate-200 text-slate-700'
+                                }`}
+                              >
+                                Outdoor (Standar WA)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => updateModernConf({ isIndoor: true })}
+                                className={`py-2 px-3 rounded-lg text-[10px] font-black uppercase border transition-all ${
+                                  modernConf.isIndoor
+                                    ? 'bg-sky-600 border-sky-700 text-white'
+                                    : 'bg-slate-50 border-slate-200 text-slate-700'
+                                }`}
+                              >
+                                Indoor (18m / 12m)
+                              </button>
+                            </div>
+                            <label className="block space-y-1 pt-1">
+                              <span className="text-[9px] font-bold text-slate-600 uppercase">
+                                Kolom Jarak Kustom Massal (Kosong = Gunakan Default WA):
+                              </span>
+                              <input
+                                type="text"
+                                value={modernConf.customDistanceOverride || ''}
+                                onChange={e => updateModernConf({ customDistanceOverride: e.target.value })}
+                                placeholder="Kosong = Default WA (contoh isi: 18m / 25m / 30m)"
+                                className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-900 focus:border-sky-600 outline-none"
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-200">
+                        <p className="text-[10px] font-semibold text-slate-600">
+                          Klik tombol di kanan untuk membuat/memperbarui daftar kategori. Jarak tiap kategori juga tetap dapat diubah manual pada kartu di bawah.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleApplyModernPreset}
+                          className="px-5 py-3 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all shrink-0"
+                        >
+                          <Zap className="w-4 h-4" />
+                          <span>Terapkan Divisi &amp; Kategori Modern</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Section: Category Rules */}
           <div className="space-y-8">
             <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-100 pb-4 gap-4">
                 <div className="flex items-center gap-4">
-                    <div className={`p-3 rounded-2xl ${isPractice ? 'bg-teal-50' : 'bg-red-50'}`}>
-                      <Trophy className={`w-6 h-6 ${isPractice ? 'text-teal-600' : 'text-arcus-red'}`} />
+                    <div className={`p-3 rounded-2xl ${isPractice ? 'bg-teal-50' : localSettings.archeryType === 'MODERN_WA' ? 'bg-sky-50' : 'bg-red-50'}`}>
+                      <Trophy className={`w-6 h-6 ${isPractice ? 'text-teal-600' : localSettings.archeryType === 'MODERN_WA' ? 'text-sky-600' : 'text-arcus-red'}`} />
                     </div>
-                    <h3 className="text-2xl font-black font-oswald uppercase text-slate-800 italic">Aturan Skor Kategori</h3>
+                    <div>
+                      <h3 className="text-2xl font-black font-oswald uppercase text-slate-800 italic">
+                        {localSettings.archeryType === 'MODERN_WA' ? 'Daftar Kategori Modern Archery (WA)' : 'Aturan Skor Kategori'}
+                      </h3>
+                      {localSettings.archeryType === 'MODERN_WA' && (
+                        <p className="text-[10px] font-bold text-sky-700 uppercase tracking-wider">
+                          Aturan WA Terkunci • Biaya, Kuota, Jarak Kustom, Ukuran H2H, dan Sumber Tim Tetap Dapat Diatur
+                        </p>
+                      )}
+                    </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <button
@@ -2270,35 +2803,44 @@ const AdminPanel: React.FC<Props> = ({
                     <span>+ Kategori Kustom</span>
                   </button>
 
-                  <div className="relative group">
-                    <select 
-                      onChange={(e) => {
-                        if (e.target.value) {
-                          addCategory(e.target.value as CategoryType);
-                          e.target.value = '';
-                        }
-                      }}
-                      className="bg-arcus-red text-white border-2 border-arcus-red rounded-xl px-6 py-3 text-xs font-black uppercase tracking-widest cursor-pointer hover:bg-red-700 hover:border-red-700 transition-all shadow-lg active:scale-95 appearance-none"
-                    >
-                      <option value="" className="bg-white text-slate-900 font-black">+ TAMBAH STANDAR (U9 s/d DEWASA)</option>
-                      {(Object.keys(CategoryType) as CategoryType[])
-                        .filter(cat => !localSettings.categoryConfigs?.[cat])
-                        .map(cat => (
+                  {localSettings.archeryType !== 'MODERN_WA' && (
+                    <div className="relative group">
+                      <select 
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            addCategory(e.target.value as CategoryType);
+                            e.target.value = '';
+                          }
+                        }}
+                        className="bg-arcus-red text-white border-2 border-arcus-red rounded-xl px-6 py-3 text-xs font-black uppercase tracking-widest cursor-pointer hover:bg-red-700 hover:border-red-700 transition-all shadow-lg active:scale-95 appearance-none"
+                      >
+                        <option value="" className="bg-white text-slate-900 font-black">+ TAMBAH STANDAR (U9 s/d DEWASA)</option>
+                        {sortCategoriesByAge(
+                          (Object.keys(CategoryType) as CategoryType[]).filter(cat => !localSettings.categoryConfigs?.[cat]),
+                          localSettings.categoryConfigs
+                        ).map(cat => (
                           <option key={cat} value={cat} className="bg-white text-slate-900 font-bold">{CATEGORY_LABELS[cat] || cat}</option>
-                        ))
-                      }
-                    </select>
-                    <Plus className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white pointer-events-none" />
-                  </div>
+                        ))}
+                      </select>
+                      <Plus className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white pointer-events-none" />
+                    </div>
+                  )}
                 </div>
             </div>
             
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 bg-white border-y border-slate-100 p-6 md:p-10">
               {Object.keys(localSettings.categoryConfigs || {}).length > 0 ? (
-                Object.entries(localSettings.categoryConfigs || {}).map(([cat, catConfig]) => {
-                  const isCustom = catConfig?.isCustom || !Object.values(CategoryType).includes(cat as CategoryType);
+                sortCategoriesByAge(
+                  Object.keys(localSettings.categoryConfigs || {}),
+                  localSettings.categoryConfigs
+                ).map((cat) => {
+                  const catConfig = localSettings.categoryConfigs?.[cat];
+                  const isCustom = catConfig?.isCustom || (!Object.values(CategoryType).includes(cat as CategoryType) && !isModernWACategory(cat, catConfig, localSettings.archeryType));
+                  const isModernWA = isModernWACategory(cat, catConfig, localSettings.archeryType);
+                  const isTeamCat = isTeamCategory(cat, catConfig);
+                  const waDefaultDist = catConfig?.waDefaultDistance || (catConfig?.waDivision && catConfig?.waAgeClass ? getDefaultWADistance(catConfig.waDivision, catConfig.waAgeClass, localSettings.modernConfig?.isIndoor) : '');
                   return (
-                  <div key={cat} className={`p-6 md:p-8 bg-slate-50 border-l-4 ${isCustom ? 'border-indigo-600 ring-1 ring-indigo-100' : 'border-arcus-red'} space-y-6 relative group transition-all hover:bg-white shadow-sm`}>
+                  <div key={cat} className={`p-6 md:p-8 bg-slate-50 border-l-4 ${isModernWA ? 'border-sky-600 ring-1 ring-sky-100' : isCustom ? 'border-indigo-600 ring-1 ring-indigo-100' : 'border-arcus-red'} space-y-6 relative group transition-all hover:bg-white shadow-sm`}>
                     <button 
                       type="button"
                       onClick={() => removeCategory(cat)}
@@ -2323,6 +2865,22 @@ const AdminPanel: React.FC<Props> = ({
                             placeholder="Nama Kategori Kustom"
                           />
                         </div>
+                      ) : isModernWA ? (
+                        <div className="flex-1 pr-6 space-y-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[8.5px] font-black uppercase text-sky-800 bg-sky-100 border border-sky-200 px-2 py-0.5 rounded">
+                              MODERN WA • ATURAN TERKUNCI
+                            </span>
+                            {isTeamCat && (
+                              <span className="text-[8.5px] font-black uppercase text-purple-800 bg-purple-100 border border-purple-200 px-2 py-0.5 rounded">
+                                BEREGU / TEAM
+                              </span>
+                            )}
+                          </div>
+                          <p className="font-bold text-slate-900 text-lg sm:text-xl uppercase font-oswald italic leading-tight">
+                            {getCategoryDisplayName(cat, localSettings.categoryConfigs)}
+                          </p>
+                        </div>
                       ) : (
                         <p className="font-bold text-slate-800 text-xl uppercase font-oswald italic">{CATEGORY_LABELS[cat] || cat}</p>
                       )}
@@ -2340,6 +2898,125 @@ const AdminPanel: React.FC<Props> = ({
                       )}
                     </div>
                     {cat !== CategoryType.OFFICIAL && (
+                      isModernWA ? (
+                        <>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                            <label className="block space-y-1">
+                              <span className="text-[10px] font-black text-slate-900 uppercase tracking-widest px-1 flex items-center justify-between">
+                                <span>Jarak (Kustom)</span>
+                                {waDefaultDist && <span className="text-[8px] font-bold text-sky-700">WA: {waDefaultDist}</span>}
+                              </span>
+                              <input 
+                                type="text" 
+                                value={localSettings.categoryConfigs?.[cat]?.distance || ''} 
+                                onChange={e => updateCategoryConfig(cat, 'distance', e.target.value)} 
+                                className="w-full rounded-lg border-slate-200 bg-white p-3 border font-bold text-sm focus:border-sky-600 transition-all text-slate-900" 
+                                placeholder={waDefaultDist ? `Default: ${waDefaultDist}` : 'Contoh: 18m'} 
+                              />
+                            </label>
+
+                            <div className="block space-y-1">
+                              <span className="text-[10px] font-black text-slate-700 uppercase tracking-widest px-1 flex items-center gap-1">
+                                <Lock className="w-2.5 h-2.5 text-sky-700" /> Kualifikasi WA
+                              </span>
+                              <div className="w-full rounded-lg border border-slate-200 bg-slate-100 p-3 font-bold text-xs text-slate-700 tabular-nums">
+                                {catConfig?.ends || 12} Ends × {catConfig?.arrows || 6} Panah
+                              </div>
+                            </div>
+
+                            <div className="block space-y-1">
+                              <span className="text-[10px] font-black text-slate-700 uppercase tracking-widest px-1 flex items-center gap-1">
+                                <Lock className="w-2.5 h-2.5 text-sky-700" /> Target Face WA
+                              </span>
+                              <div className="w-full rounded-lg border border-slate-200 bg-slate-100 p-3 font-bold text-xs text-slate-700 truncate">
+                                {TARGET_LABELS[catConfig?.targetType || TargetType.FACE_122] || catConfig?.targetType}
+                              </div>
+                            </div>
+
+                            <label className="block space-y-1">
+                              <span className="text-[10px] font-black text-slate-900 uppercase tracking-widest px-1 flex items-center justify-between">
+                                <span>Kuota</span>
+                                <span className="text-[8px] font-normal text-slate-600 lowercase italic">kosong = unlimit</span>
+                              </span>
+                              <input 
+                                type="number" 
+                                value={localSettings.categoryConfigs?.[cat]?.quota || ''} 
+                                onChange={e => updateCategoryConfig(cat, 'quota', e.target.value ? parseInt(e.target.value) : undefined)} 
+                                className="w-full rounded-lg border-slate-200 bg-white p-3 border font-bold text-sm focus:border-sky-600 transition-all text-slate-900" 
+                                placeholder="Unlimited" 
+                              />
+                            </label>
+                          </div>
+
+                          <div className="bg-white p-5 rounded-2xl border border-sky-200 space-y-4">
+                            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                              <div className="flex items-center gap-2">
+                                <Lock className="w-4 h-4 text-sky-700" />
+                                <p className="text-xs font-black uppercase text-slate-900 tracking-widest font-oswald italic">
+                                  Regulasi World Archery (Terkunci)
+                                </p>
+                              </div>
+                              <span className="text-[9px] font-black text-sky-900 bg-sky-100 border border-sky-200 px-2.5 py-0.5 rounded uppercase tracking-wider">
+                                Standard WA
+                              </span>
+                            </div>
+
+                            <div className={`grid grid-cols-1 ${isTeamCat ? 'md:grid-cols-2' : ''} gap-4`}>
+                              <label className="block space-y-1.5">
+                                <span className="text-[10px] font-black text-slate-900 uppercase tracking-widest px-1">
+                                  Aduan (H2H) Dimulai Dari:
+                                </span>
+                                <select 
+                                  value={localSettings.categoryConfigs?.[cat]?.h2hStartSize || 0} 
+                                  onChange={e => updateCategoryConfig(cat, 'h2hStartSize', parseInt(e.target.value))} 
+                                  className="w-full rounded-xl border-slate-200 bg-white p-3 border font-black text-xs focus:border-sky-600 transition-all text-slate-900"
+                                >
+                                  <option value="0">TIDAK ADA ADUAN (HANYA KUALIFIKASI)</option>
+                                  <option value="64">64 BESAR (ADUAN / BRACKET WA)</option>
+                                  <option value="32">32 BESAR (ADUAN / BRACKET WA)</option>
+                                  <option value="16">16 BESAR (ADUAN / BRACKET WA)</option>
+                                  <option value="8">8 BESAR (ADUAN / QUARTER FINAL)</option>
+                                  <option value="4">4 BESAR (ADUAN / SEMI FINAL)</option>
+                                </select>
+                              </label>
+
+                              {isTeamCat && (
+                                <label className="block space-y-1.5">
+                                  <span className="text-[10px] font-black text-slate-900 uppercase tracking-widest px-1">
+                                    Sumber Tim Beregu:
+                                  </span>
+                                  <select 
+                                    value={localSettings.categoryConfigs?.[cat]?.waTeamSource || 'REGISTERED_TEAM'} 
+                                    onChange={e => updateCategoryConfig(cat, 'waTeamSource', e.target.value as ModernTeamSource)} 
+                                    className="w-full rounded-xl border-slate-200 bg-white p-3 border font-black text-xs focus:border-sky-600 transition-all text-slate-900"
+                                  >
+                                    {(Object.keys(MODERN_TEAM_SOURCE_LABELS) as ModernTeamSource[]).map(src => (
+                                      <option key={src} value={src}>{MODERN_TEAM_SOURCE_LABELS[src]}</option>
+                                    ))}
+                                  </select>
+                                </label>
+                              )}
+                            </div>
+
+                            <div className="p-4 bg-sky-50/70 rounded-xl border border-sky-200 space-y-2 text-[10px] font-bold text-sky-950">
+                              <p className="uppercase tracking-wider font-black text-sky-900">Ringkasan Aturan Terkunci World Archery:</p>
+                              <ul className="list-disc pl-4 space-y-1 text-slate-700 font-semibold">
+                                <li>Tie-Break Kualifikasi: <strong>Total Skor → Jumlah 10+X → Jumlah X</strong></li>
+                                <li>
+                                  Sistem Aduan H2H:{' '}
+                                  <strong>
+                                    {catConfig?.scoringSystem === 'TOTAL_SCORE'
+                                      ? `Total Cumulative Score Compound (${catConfig?.matchEnds || (isTeamCat ? 4 : 5)} Ends × ${catConfig?.matchArrowsPerEnd || (isTeamCat ? 6 : 3)} Panah)`
+                                      : `Set System 2-1-0 Target ${getSetSystemTargetPoints(cat, catConfig)} Poin (${catConfig?.matchEnds || (isTeamCat ? 4 : 5)} Ends × ${catConfig?.matchArrowsPerEnd || (isTeamCat ? 6 : 3)} Panah)`}
+                                  </strong>
+                                </li>
+                                <li>Tie-Break Aduan: <strong>Wajib Shoot-Off {catConfig?.shootOffArrows || 1} Panah (Closest-to-Center)</strong> • Countback H2H dinonaktifkan</li>
+                                <li>Bagan Pairing: <strong>Standar World Archery (#1 vs terbawah) + Auto-BYE</strong></li>
+                              </ul>
+                            </div>
+                          </div>
+                        </>
+                      ) : (
                       <>
                         <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
                         <label className="block space-y-1">
@@ -2740,8 +3417,9 @@ const AdminPanel: React.FC<Props> = ({
                           </div>
                         </div>
                       </div>
-                    </>
-                  )}
+                      </>
+                      )
+                    )}
                   {cat === CategoryType.OFFICIAL && (
                       <div className="bg-blue-50 p-3 rounded-lg border border-blue-100 flex items-center gap-3">
                         <Info className="w-4 h-4 text-blue-500" />
@@ -2945,9 +3623,12 @@ const AdminPanel: React.FC<Props> = ({
                   // Collect available categories (configured + present in archers, excluding OFFICIAL)
                   const configCats = Object.keys(localSettings.categoryConfigs || {}).filter(c => c !== CategoryType.OFFICIAL);
                   const archerCats = Array.from(new Set((archers || []).map(a => a.category).filter((c): c is string => Boolean(c) && c !== CategoryType.OFFICIAL)));
-                  const allCategories = configCats.length > 0
-                    ? Array.from(new Set([...configCats, ...archerCats]))
-                    : Array.from(new Set([...(Object.keys(CategoryType) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL), ...archerCats]));
+                  const allCategories = sortCategoriesByAge(
+                    configCats.length > 0
+                      ? Array.from(new Set([...configCats, ...archerCats]))
+                      : Array.from(new Set([...(Object.keys(CategoryType) as CategoryType[]).filter(c => c !== CategoryType.OFFICIAL), ...archerCats])),
+                    localSettings.categoryConfigs
+                  );
 
                   const updateScorerFilter = (nextWaves: number[], nextCats: string[]) => {
                     updateSettings({
@@ -3539,8 +4220,11 @@ const AdminPanel: React.FC<Props> = ({
                             className="w-full rounded-xl border-slate-100 bg-slate-50 p-3.5 border text-sm font-bold text-slate-900"
                           >
                             <option value="ALL">Semua Kategori / Event</option>
-                            {Object.keys(localSettings.categoryConfigs || {}).map((cat) => (
-                              <option key={cat} value={cat}>{CATEGORY_LABELS[cat] || cat}</option>
+                            {sortCategoriesByAge(
+                              Object.keys(localSettings.categoryConfigs || {}),
+                              localSettings.categoryConfigs
+                            ).map((cat) => (
+                              <option key={cat} value={cat}>{getCategoryDisplayName(cat, localSettings.categoryConfigs)}</option>
                             ))}
                             <option value="REST">Istirahat / Sholat / Makan</option>
                             <option value="OPENING">Pembukaan / Sambutan</option>
@@ -3707,7 +4391,7 @@ const AdminPanel: React.FC<Props> = ({
             </div>
             <div className="grid grid-cols-2 gap-3">
               <button onClick={() => setShowUnsavedConfirm(false)} className="py-3 bg-slate-100 text-slate-600 rounded-xl font-bold text-xs">Batal</button>
-              <button onClick={onBack} className="py-3 bg-red-600 text-white rounded-xl font-bold text-xs shadow-md">Ya, Keluar</button>
+              <button onClick={handleExitAdminPanel} className="py-3 bg-red-600 text-white rounded-xl font-bold text-xs shadow-md">Ya, Keluar</button>
             </div>
           </div>
         </div>
@@ -3746,121 +4430,6 @@ const AdminPanel: React.FC<Props> = ({
             <div className="grid grid-cols-2 gap-3">
               <button onClick={() => setShowDeleteConfirm(false)} className="py-3 bg-slate-100 text-slate-600 rounded-xl font-bold text-xs">Batal</button>
               <button onClick={executeDelete} className="py-3 bg-red-600 text-white rounded-xl font-bold text-xs shadow-md">Ya, Hapus</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showTimerModal && (
-        <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md z-[200] flex items-center justify-center p-4">
-          <div className="bg-slate-950 w-full max-w-5xl rounded-[2.5rem] shadow-2xl border border-slate-800 flex flex-col overflow-hidden max-h-[90vh]">
-            {/* Header */}
-            <div className="p-6 md:p-8 shrink-0 flex items-center justify-between border-b border-slate-800 bg-slate-900/50">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-teal-500/10 rounded-xl flex items-center justify-center text-teal-400">
-                  <Clock className="w-5 h-5 animate-pulse" />
-                </div>
-                <div className="text-left">
-                  <h3 className="text-lg md:text-xl font-bold font-oswald text-white uppercase italic tracking-wide">Archery Timer &amp; Shooting Clock</h3>
-                  <p className="text-[10px] font-black uppercase text-teal-400 tracking-widest mt-0.5">Sirkuit Stop-watch &amp; Hitung Mundur Official</p>
-                </div>
-              </div>
-              
-              <div className="flex items-center gap-2">
-                <a 
-                  href="https://ais-pre-ihwvpfbazwbyenzfsn3unw-238734823836.asia-southeast1.run.app/" 
-                  target="_blank" 
-                  rel="noopener noreferrer"
-                  className="p-2.5 px-4 border border-slate-800 bg-slate-900 text-slate-300 hover:text-white hover:border-slate-700 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all flex items-center gap-2 shadow-md"
-                >
-                  <ExternalLink className="w-4 h-4" /> Buka Tab Baru
-                </a>
-                <button 
-                  onClick={() => setShowTimerModal(false)} 
-                  className="p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-700 hover:text-white transition-all border border-slate-800"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Content Display / Launch Dashboard instead of blocked iframe */}
-            <div className="flex-1 bg-slate-950 overflow-y-auto p-8 md:p-12 text-slate-600">
-              <div className="max-w-3xl mx-auto space-y-10 text-center">
-                {/* Visual Timer Mockup */}
-                <div className="bg-slate-900 border border-slate-800 rounded-[2rem] p-8 relative overflow-hidden shadow-inner flex flex-col md:flex-row items-center justify-between gap-8">
-                  {/* Neon backlight effect */}
-                  <div className="absolute top-0 left-1/2 -translate-x-1/2 w-72 h-72 bg-teal-500/10 rounded-full blur-[80px]" />
-
-                  {/* Left: Mock Clock Visual */}
-                  <div className="relative z-10 flex flex-col items-center gap-3">
-                    <div className="flex gap-2.5">
-                      <div className="w-5 h-5 rounded-full bg-red-600 animate-pulse shadow-[0_0_12px_rgba(220,38,38,0.7)]" />
-                      <div className="w-5 h-5 rounded-full bg-amber-500/20" />
-                      <div className="w-5 h-5 rounded-full bg-emerald-500/20" />
-                    </div>
-                    <div className="font-mono text-7xl font-bold text-teal-400 tracking-tighter drop-shadow-[0_0_15px_rgba(45,212,191,0.3)]">
-                      120
-                    </div>
-                    <span className="text-[10px] uppercase font-black tracking-widest text-slate-800">Giliran: AB (Sesi-1)</span>
-                  </div>
-
-                  {/* Divider */}
-                  <div className="h-px w-full md:w-px md:h-24 bg-slate-800" />
-
-                  {/* Right: Key Info & Quick Connect */}
-                  <div className="relative z-10 text-left space-y-3 flex-1">
-                    <div className="inline-flex items-center gap-2 bg-teal-500/10 text-teal-300 text-[10px] font-black uppercase tracking-widest px-3 py-1.5 rounded-full border border-teal-500/20">
-                      <span className="w-2 h-2 rounded-full bg-teal-400 animate-ping" />
-                      Ready to Sync
-                    </div>
-                    <h4 className="text-xl font-bold text-white uppercase italic font-oswald">Integrasi Timer Sukses</h4>
-                    <p className="text-slate-700 text-xs leading-relaxed max-w-sm">
-                      Aplikasi Timer &amp; Shooting Clock telah berhasil disinkronkan secara mulus dengan sistem turnamen Arcus.
-                    </p>
-                  </div>
-                </div>
-
-                {/* Main Call to Action Button */}
-                <div className="space-y-4">
-                  <a 
-                    href="https://ais-pre-ihwvpfbazwbyenzfsn3unw-238734823836.asia-southeast1.run.app/" 
-                    target="_blank" 
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center justify-center gap-3 bg-teal-500 hover:bg-teal-400 text-slate-950 font-black text-xs md:text-sm uppercase tracking-widest px-10 py-5 rounded-2xl transition-all hover:scale-105 active:scale-95 shadow-[0_0_30px_rgba(20,184,166,0.3)] hover:shadow-[0_0_40px_rgba(20,184,166,0.5)] group"
-                  >
-                    <ExternalLink className="w-5 h-5" />
-                    Buka Timer Turnamen Resmi
-                  </a>
-                  <p className="text-slate-450 text-[11px] font-medium max-w-lg mx-auto leading-relaxed">
-                    Browser Anda membatasi pemuatan aplikasi dalam iframe karena aturan privasi cookie (Cross-Site Auth). 
-                    Silakan gunakan tombol di atas untuk membuka timer langsung pada tab penuh baru.
-                  </p>
-                </div>
-
-                {/* Setup Recommendations / Guide */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-left pt-4">
-                  <div className="bg-slate-900/50 border border-slate-800 p-6 rounded-2xl space-y-2">
-                    <span className="text-teal-400 text-xs font-black uppercase tracking-wider font-mono">01. Dual Monitor Setup</span>
-                    <p className="text-slate-405 text-xs leading-relaxed">
-                      Luncurkan timer di tab baru, lalu seret tab tersebut ke layar monitor kedua / Proyektor Bantalan agar terlihat jelas oleh seluruh atlet di garis tembak.
-                    </p>
-                  </div>
-                  <div className="bg-slate-900/50 border border-slate-800 p-6 rounded-2xl space-y-2">
-                    <span className="text-teal-400 text-xs font-black uppercase tracking-wider font-mono">02. Auto Synchronized</span>
-                    <p className="text-slate-405 text-xs leading-relaxed">
-                      Semua perubahan divisi, sesi target, dan pemanggilan shooter akan selaras secara real-time demi kelancaran manajemen official.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-            
-            {/* Footer hints */}
-            <div className="p-4 bg-slate-900/80 border-t border-slate-800 text-center shrink-0">
-              <p className="text-[10px] font-black text-slate-800 uppercase tracking-widest leading-relaxed">
-                Tekan tombol &quot;Buka Tab Baru&quot; jika ingin memproyeksikan timer ke layar sekunder (TV Bantalan / Proyektor)
-              </p>
             </div>
           </div>
         </div>
@@ -3929,6 +4498,14 @@ const AdminPanel: React.FC<Props> = ({
       {showPrintCertificateModal && (
         <PrintCertificateModal
           isOpen={showPrintCertificateModal}
+          initialCategory={(
+            archers.find(a => a.category && a.category !== CategoryType.OFFICIAL)?.category ||
+            sortCategoriesByAge(
+              Object.keys(localSettings.categoryConfigs || {}).filter(c => c !== CategoryType.OFFICIAL),
+              localSettings.categoryConfigs
+            )[0] ||
+            CategoryType.U9_PUTRA
+          ) as CategoryType}
           event={({
             ...(event || {}),
             id: eventId,

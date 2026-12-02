@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ShieldCheck, Target, ChevronLeft, ArrowRight, AlertCircle, UserCheck, RotateCcw } from 'lucide-react';
 import { ArcheryEvent, ScorerAccess } from '../types';
 import ArcusLogo from './ArcusLogo';
+import { useTranslation } from '../lib/i18n';
 
 interface ScorerLoginProps {
   events: ArcheryEvent[];
@@ -19,6 +20,7 @@ interface SavedScorerSession {
 const SCORER_SESSION_STORAGE_KEY = 'arcus_scorer_session';
 
 const ScorerLogin: React.FC<ScorerLoginProps> = ({ events, onLogin, onBack }) => {
+  const { t } = useTranslation();
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -120,23 +122,22 @@ const ScorerLogin: React.FC<ScorerLoginProps> = ({ events, onLogin, onBack }) =>
           <div className="inline-flex p-4 bg-white rounded-3xl shadow-xl shadow-purple-600/10">
             <ArcusLogo className="w-12 h-12" />
           </div>
-          <h1 className="text-4xl font-black font-oswald uppercase italic tracking-tight text-slate-900">Akses Tim Lapangan</h1>
-          <p className="text-slate-900 font-bold uppercase text-[10px] tracking-widest italic opacity-70">Masukkan kode akses 4-digit yang diberikan oleh panitia.</p>
+          <h1 className="text-4xl font-black font-oswald uppercase italic tracking-tight text-slate-900">{t('scorer.title')}</h1>
+          <p className="text-slate-900 font-bold uppercase text-[10px] tracking-widest italic opacity-70">{t('scorer.subtitle')}</p>
         </div>
 
         {savedSession && (
           <div className="bg-purple-50 border border-purple-200 p-5 rounded-3xl space-y-3 shadow-sm animate-in fade-in">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-purple-900">
-                <UserCheck className="w-4 h-4 text-purple-600" /> Sesi Tersimpan di HP Ini
+                <UserCheck className="w-4 h-4 text-purple-600" /> {t('scorer.savedSession')}
               </span>
               <button
                 type="button"
                 onClick={handleClearSavedSession}
                 className="text-[9px] font-bold text-slate-500 hover:text-red-600 flex items-center gap-1 transition-colors"
-                title="Hapus sesi tersimpan"
               >
-                <RotateCcw className="w-3 h-3" /> Ganti Akun
+                <RotateCcw className="w-3 h-3" /> {t('scorer.switchAccount')}
               </button>
             </div>
             <div className="flex items-center justify-between gap-4">
@@ -144,8 +145,8 @@ const ScorerLogin: React.FC<ScorerLoginProps> = ({ events, onLogin, onBack }) =>
                 <p className="text-sm font-black text-slate-900">{savedSession.scorer.name}</p>
                 <p className="text-[10px] font-bold text-purple-800">
                   {savedSession.scorer.assignedTargets && savedSession.scorer.assignedTargets.length > 0 
-                    ? `Bantalan: ${savedSession.scorer.assignedTargets.join(', ')}` 
-                    : 'Semua Bantalan'}
+                    ? `${t('scorer.targetLabel')}: ${savedSession.scorer.assignedTargets.join(', ')}` 
+                    : t('scorer.allTargets')}
                 </p>
               </div>
               <button
@@ -154,7 +155,7 @@ const ScorerLogin: React.FC<ScorerLoginProps> = ({ events, onLogin, onBack }) =>
                 disabled={isSubmitting}
                 className="px-4 py-2.5 bg-purple-600 text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-md hover:bg-purple-700 active:scale-95 transition-all flex items-center gap-2"
               >
-                Lanjutkan
+                {t('scorer.continue')}
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -171,7 +172,7 @@ const ScorerLogin: React.FC<ScorerLoginProps> = ({ events, onLogin, onBack }) =>
 
           <div className="space-y-4">
             <label className="block group">
-              <span className="text-[10px] font-black text-slate-900 uppercase tracking-widest px-1 group-focus-within:text-purple-600 transition-colors">Kode Akses (4 Digit)</span>
+              <span className="text-[10px] font-black text-slate-900 uppercase tracking-widest px-1 group-focus-within:text-purple-600 transition-colors">{t('scorer.codeLabel')}</span>
               <input 
                 type="text" 
                 maxLength={4}

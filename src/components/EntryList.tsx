@@ -1,11 +1,12 @@
 import React, { useState, useMemo } from 'react';
 import { Search, ArrowLeft, Users, Trophy, Target, ChevronRight, Filter, CheckCircle2, Info, RefreshCw, QrCode, MessageCircle, Award, Loader2 } from 'lucide-react';
 import { ArcheryEvent, CategoryType, Archer } from '../types';
-import { CATEGORY_LABELS, getCategoryDisplayName } from '../constants';
+import { CATEGORY_LABELS, getCategoryDisplayName, sortCategoriesByAge } from '../constants';
 import ArcusLogo from './ArcusLogo';
 import ParticipantTicketModal from './ParticipantTicketModal';
 import { downloadArcherCertificatePdf } from '../lib/certificatePdf';
 import { toast } from 'sonner';
+import { useTranslation } from '../lib/i18n';
 
 interface Props {
   event: ArcheryEvent;
@@ -16,6 +17,7 @@ interface Props {
 }
 
 export default function EntryList({ event, onBack, onRefresh, isSyncing, organizerPhone }: Props) {
+  const { t, lang } = useTranslation();
   const [searchTerm, setSearchTerm] = useState('');
   const [activeCategory, setActiveCategory] = useState<CategoryType | 'ALL'>('ALL');
   const [viewMode, setViewMode] = useState<'ARCHERS' | 'OFFICIALS'>('ARCHERS');
@@ -62,8 +64,13 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
     const fromConfig = event.settings?.categoryConfigs
       ? Object.keys(event.settings.categoryConfigs).filter(cat => cat !== CategoryType.OFFICIAL)
       : [];
-    if (fromConfig.length > 0) return fromConfig;
-    return (Object.keys(CategoryType) as CategoryType[]).filter(cat => cat !== CategoryType.OFFICIAL);
+    if (fromConfig.length > 0) {
+      return sortCategoriesByAge(fromConfig, event.settings?.categoryConfigs);
+    }
+    return sortCategoriesByAge(
+      (Object.keys(CategoryType) as CategoryType[]).filter(cat => cat !== CategoryType.OFFICIAL),
+      event.settings?.categoryConfigs
+    );
   }, [event.settings?.categoryConfigs]);
 
   const archers = useMemo(() => {
@@ -158,13 +165,13 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
       case 'PAID':
       case 'APPROVED':
       case 'CONFIRMED':
-        return <span className="px-2 py-1 bg-emerald-50 text-emerald-600 rounded text-[8px] font-black uppercase tracking-widest border border-emerald-100 flex items-center gap-1"><CheckCircle2 className="w-2 h-2" /> TERVERIFIKASI</span>;
+        return <span className="px-2 py-1 bg-emerald-50 text-emerald-600 rounded text-[8px] font-black uppercase tracking-widest border border-emerald-100 flex items-center gap-1"><CheckCircle2 className="w-2 h-2" /> {t('common.verified').toUpperCase()}</span>;
       case 'PENDING':
-        return <span className="px-2 py-1 bg-amber-50 text-amber-600 rounded text-[8px] font-black uppercase tracking-widest border border-amber-100 flex items-center gap-1"><Info className="w-2 h-2" /> MENUNGGU</span>;
+        return <span className="px-2 py-1 bg-amber-50 text-amber-600 rounded text-[8px] font-black uppercase tracking-widest border border-amber-100 flex items-center gap-1"><Info className="w-2 h-2" /> {t('common.waiting').toUpperCase()}</span>;
       case 'REJECTED':
-        return <span className="px-2 py-1 bg-red-50 text-red-600 rounded text-[8px] font-black uppercase tracking-widest border border-red-100 italic">DITOLAK</span>;
+        return <span className="px-2 py-1 bg-red-50 text-red-600 rounded text-[8px] font-black uppercase tracking-widest border border-red-100 italic">{t('common.rejected').toUpperCase()}</span>;
       default:
-        return <span className="px-2 py-1 bg-slate-50 text-slate-700 rounded text-[8px] font-black uppercase tracking-widest border border-slate-100">PROSES</span>;
+        return <span className="px-2 py-1 bg-slate-50 text-slate-700 rounded text-[8px] font-black uppercase tracking-widest border border-slate-100">{t('common.processing').toUpperCase()}</span>;
     }
   };
 
@@ -183,22 +190,22 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
             <div className="flex items-center gap-1.5 md:gap-3">
               <ArcusLogo className="w-7 h-7 md:w-10 md:h-10" />
               <div className="flex flex-col">
-                <h2 className="text-[10px] md:text-xl font-black font-oswald uppercase italic leading-none tracking-tighter text-slate-900">Daftar Peserta</h2>
+                <h2 className="text-[10px] md:text-xl font-black font-oswald uppercase italic leading-none tracking-tighter text-slate-900">{t('entry.title')}</h2>
                 <span className="text-[5px] md:text-[8px] font-black text-arcus-red uppercase tracking-[0.2em]">Tournament OS</span>
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-1 md:gap-3">
+          <div className="flex items-center gap-1.5 md:gap-3">
             <button 
               onClick={() => onRefresh ? onRefresh() : window.location.reload()}
               disabled={isSyncing}
               className={`p-1 px-2 md:p-3 md:px-5 bg-emerald-50 text-emerald-600 rounded-lg md:rounded-2xl border border-emerald-100 text-[7px] md:text-[10px] font-black uppercase tracking-widest flex items-center gap-2 hover:bg-emerald-100 transition-all ${isSyncing ? 'opacity-50' : ''}`}
             >
-              <RefreshCw className={`w-2.5 h-2.5 md:w-4 md:h-4 ${isSyncing ? 'animate-spin' : ''}`} /> {isSyncing ? 'SYNCING...' : 'REFRESH'}
+              <RefreshCw className={`w-2.5 h-2.5 md:w-4 md:h-4 ${isSyncing ? 'animate-spin' : ''}`} /> {isSyncing ? t('common.syncing').toUpperCase() : t('common.refresh').toUpperCase()}
             </button>
             <div className="flex items-center gap-1 md:gap-2 px-2 md:px-6 py-1.5 md:py-3 bg-slate-50 rounded-lg md:rounded-2xl border border-slate-100 whitespace-nowrap">
               {viewMode === 'ARCHERS' ? <Users className="w-2.5 h-2.5 md:w-4 md:h-4 text-arcus-red" /> : <Users className="w-2.5 h-2.5 md:w-4 md:h-4 text-blue-600" />}
-              <span className="text-[7px] md:text-[10px] font-black text-slate-900 uppercase tracking-widest">{filteredData.length} <span className="hidden xs:inline">{viewMode === 'ARCHERS' ? 'Atlet' : 'Official'}</span></span>
+              <span className="text-[7px] md:text-[10px] font-black text-slate-900 uppercase tracking-widest">{filteredData.length} <span className="hidden xs:inline">{viewMode === 'ARCHERS' ? t('entry.archerLabel') : t('entry.officialLabel')}</span></span>
             </div>
           </div>
         </div>
@@ -216,7 +223,7 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
             }`}
           >
             <Trophy className={`w-5 h-5 ${viewMode === 'ARCHERS' ? 'text-white' : 'text-arcus-red'}`} />
-            <span className={`text-[10px] md:text-xs font-black uppercase tracking-widest ${viewMode === 'ARCHERS' ? 'text-white' : 'text-arcus-red'}`}>Daftar Atlet</span>
+            <span className={`text-[10px] md:text-xs font-black uppercase tracking-widest ${viewMode === 'ARCHERS' ? 'text-white' : 'text-arcus-red'}`}>{t('entry.archersTab')}</span>
           </button>
           <button 
             onClick={() => { setViewMode('OFFICIALS'); setActiveCategory('ALL'); }}
@@ -227,7 +234,7 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
             }`}
           >
             <Users className={`w-5 h-5 ${viewMode === 'OFFICIALS' ? 'text-white' : 'text-blue-600'}`} />
-            <span className={`text-[10px] md:text-xs font-black uppercase tracking-widest ${viewMode === 'OFFICIALS' ? 'text-white' : 'text-blue-600'}`}>Daftar Official</span>
+            <span className={`text-[10px] md:text-xs font-black uppercase tracking-widest ${viewMode === 'OFFICIALS' ? 'text-white' : 'text-blue-600'}`}>{t('entry.officialsTab')}</span>
           </button>
         </div>
 
@@ -238,7 +245,7 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
               <Search className="absolute left-5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-900" />
               <input 
                 type="text" 
-                placeholder={viewMode === 'ARCHERS' ? "Cari nama atlet, klub, atau daerah..." : "Cari nama official, klub, atau daerah..."}
+                placeholder={viewMode === 'ARCHERS' ? t('entry.searchArcher') : t('entry.searchOfficial')}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full pl-12 pr-6 py-3 bg-white border border-slate-200 rounded-xl font-bold text-sm text-slate-900 outline-none focus:border-arcus-red transition-all shadow-sm"
@@ -252,7 +259,7 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
                     activeCategory === 'ALL' ? 'bg-arcus-red border-arcus-red text-white shadow-sm' : 'bg-white border-slate-100 text-slate-900 hover:text-arcus-red hover:border-arcus-red'
                   }`}
                 >
-                  Semua
+                  {t('common.all')}
                 </button>
                 {categories.map(cat => (
                   <button 
@@ -262,7 +269,7 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
                       activeCategory === cat ? 'bg-arcus-red border-arcus-red text-white shadow-sm' : 'bg-white border-slate-100 text-slate-900 hover:text-arcus-red hover:border-arcus-red'
                     }`}
                   >
-                    {getCategoryDisplayName(cat, event.settings?.categoryConfigs)}
+                    {getCategoryDisplayName(cat, event.settings?.categoryConfigs, lang)}
                   </button>
                 ))}
               </div>
@@ -312,11 +319,11 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
                               <div className="flex items-center gap-2.5">
                                 <span className="w-1.5 h-4 bg-arcus-red rounded-full shrink-0" />
                                 <span className="text-xs md:text-sm font-black font-oswald uppercase italic tracking-wider">
-                                  {getCategoryDisplayName(item.category, event.settings?.categoryConfigs)}
+                                  {getCategoryDisplayName(item.category, event.settings?.categoryConfigs, lang)}
                                 </span>
                               </div>
                               <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-white text-[9px] md:text-[10px] font-black uppercase tracking-wider">
-                                {categoryCounts.get(item.category || '') || 0} Atlet
+                                {categoryCounts.get(item.category || '') || 0} {t('entry.archerLabel')}
                               </span>
                             </div>
                           </td>
@@ -343,7 +350,7 @@ export default function EntryList({ event, onBack, onRefresh, isSyncing, organiz
                         {viewMode === 'ARCHERS' && (
                           <td className="px-10 py-6 hidden sm:table-cell">
                             <span className="px-4 py-2 bg-slate-100 rounded-xl text-[9px] font-black text-slate-800 uppercase tracking-widest">
-                              {getCategoryDisplayName(item.category, event.settings?.categoryConfigs)}
+                              {getCategoryDisplayName(item.category, event.settings?.categoryConfigs, lang)}
                             </span>
                           </td>
                         )}

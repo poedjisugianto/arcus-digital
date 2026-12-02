@@ -6,16 +6,18 @@ import {
   Calendar, MapPin, Scissors, Sparkles, Check, RotateCcw
 } from 'lucide-react';
 import { ArcheryEvent, CategoryType, Match, Archer, TargetType, CategoryConfig } from '../types';
-import { CATEGORY_LABELS } from '../constants';
+import { CATEGORY_LABELS, getCategoryDisplayName, sortCategoriesByAge } from '../constants';
 import { resolveGoogleDriveUrl } from '../lib/photoService';
 import { findCategoryConfig } from '../lib/firestoreUtils';
+import { buildAutoTeamsFromQualification } from '../lib/bracketSeeding';
+import { isTeamCategory } from '../lib/worldArcheryPresets';
 import ArcusLogo from './ArcusLogo';
 
 interface Props {
   isOpen: boolean;
   onClose: () => void;
   event: ArcheryEvent;
-  initialCategory?: CategoryType;
+  initialCategory?: CategoryType | string;
   initialMatchId?: string;
 }
 
@@ -26,7 +28,7 @@ export const PrintEliminationSheetsModal: React.FC<Props> = ({
   initialCategory,
   initialMatchId
 }) => {
-  const [selectedCategory, setSelectedCategory] = useState<CategoryType | 'ALL'>(initialCategory || 'ALL');
+  const [selectedCategory, setSelectedCategory] = useState<CategoryType | string | 'ALL'>(initialCategory || 'ALL');
   const [selectedRound, setSelectedRound] = useState<string>('ALL');
   const [selectedMatchId, setSelectedMatchId] = useState<string>(initialMatchId || 'ALL');
   const [sheetType, setSheetType] = useState<'SCHEDULED' | 'BLANK'>('SCHEDULED');
@@ -64,14 +66,26 @@ export const PrintEliminationSheetsModal: React.FC<Props> = ({
     return findCategoryConfig(cat, event.settings?.categoryConfigs);
   };
 
-  // Archer helper
-  const getArcher = (id?: string): Archer | undefined => {
+  // Archer helper (including auto-teams from qualification)
+  const getArcher = (id?: string, categoryKey?: string): Archer | undefined => {
     if (!id) return undefined;
-    return (event.archers || []).find(a => a.id === id);
+    const direct = (event.archers || []).find(a => a.id === id);
+    if (direct) return direct;
+    if (categoryKey) {
+      const catConfig = getCategoryConfig(categoryKey);
+      if (isTeamCategory(categoryKey, catConfig)) {
+        return buildAutoTeamsFromQualification(categoryKey, catConfig, event.archers || [], event.scores || [])
+          .find(t => t.id === id);
+      }
+    }
+    return undefined;
   };
 
   // Collect all matches across categories
-  const allCategoryKeys = Object.keys(event.matches || {}) as CategoryType[];
+  const allCategoryKeys = sortCategoriesByAge(
+    Object.keys(event.matches || {}) as CategoryType[],
+    event.settings?.categoryConfigs
+  );
 
   // Active matches based on category filter
   const availableMatches = useMemo(() => {
@@ -204,11 +218,11 @@ export const PrintEliminationSheetsModal: React.FC<Props> = ({
                   const totalEnds = numEndsOverride || Math.max(catConfig?.matchEnds || 5, match?.endsA?.length || 0, match?.endsB?.length || 0);
                   const arrowsPerEnd = numArrowsOverride || catConfig?.matchArrowsPerEnd || 3;
 
-                  const archerA = getArcher(match?.archerAId);
-                  const archerB = getArcher(match?.archerBId);
+                  const archerA = getArcher(match?.archerAId, categoryKey);
+                  const archerB = getArcher(match?.archerBId, categoryKey);
 
                   const roundTitle = match ? getRoundLabel(match.round) : 'BABAK ADUAN (MATCH PLAY)';
-                  const categoryLabel = CATEGORY_LABELS[categoryKey] || categoryKey;
+                  const categoryLabel = getCategoryDisplayName(categoryKey, event.settings?.categoryConfigs);
 
                   return (
                     <div 
@@ -618,7 +632,7 @@ export const PrintEliminationSheetsModal: React.FC<Props> = ({
               <option value="ALL">Semua Kategori</option>
               {allCategoryKeys.map(cat => (
                 <option key={cat} value={cat}>
-                  {CATEGORY_LABELS[cat] || cat}
+                  {getCategoryDisplayName(cat, event.settings?.categoryConfigs)}
                 </option>
               ))}
             </select>

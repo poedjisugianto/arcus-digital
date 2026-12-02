@@ -9,16 +9,16 @@ export enum UserRole {
 }
 
 export enum CategoryType {
-  ADULT_PUTRA = 'ADULT_PUTRA',
-  ADULT_PUTRI = 'ADULT_PUTRI',
-  U18_PUTRA = 'U18_PUTRA',
-  U18_PUTRI = 'U18_PUTRI',
-  U15_PUTRA = 'U15_PUTRA',
-  U15_PUTRI = 'U15_PUTRI',
-  U12_PUTRA = 'U12_PUTRA',
-  U12_PUTRI = 'U12_PUTRI',
   U9_PUTRA = 'U9_PUTRA',
   U9_PUTRI = 'U9_PUTRI',
+  U12_PUTRA = 'U12_PUTRA',
+  U12_PUTRI = 'U12_PUTRI',
+  U15_PUTRA = 'U15_PUTRA',
+  U15_PUTRI = 'U15_PUTRI',
+  U18_PUTRA = 'U18_PUTRA',
+  U18_PUTRI = 'U18_PUTRI',
+  ADULT_PUTRA = 'ADULT_PUTRA',
+  ADULT_PUTRI = 'ADULT_PUTRI',
   OFFICIAL = 'OFFICIAL'
 }
 
@@ -171,6 +171,14 @@ export interface ParticipantRegistration {
   position?: string;
   wave?: number;
   sessionName?: string;
+  isTeamEntry?: boolean;
+  teamName?: string;
+  teamMembers?: {
+    name: string;
+    ktaNumber?: string;
+    gender?: 'PUTRA' | 'PUTRI';
+    photoUrl?: string;
+  }[];
 }
 
 export interface Archer extends ParticipantRegistration {
@@ -224,11 +232,31 @@ export interface Match {
   seedRankA?: number;
   seedRankB?: number;
   pairingSystem?: BracketPairingSystem;
+  // Skor panah asli per end (untuk Set System: poin set disimpan di endsA/endsB, skor panah di sini)
+  arrowSumsA?: number[];
+  arrowSumsB?: number[];
 }
 
 export type BracketPairingSystem = 'WORLD_ARCHERY' | 'TOP4_1V2_3V4';
 
 export type TournamentFlowMode = 'RANKING_POINTS_STAGE' | 'DIRECT_SHOOT_OFF';
+
+export type TournamentArcheryType = 'MODERN_WA' | 'TRADITIONAL';
+export type ModernDivision = 'RECURVE' | 'COMPOUND' | 'BAREBOW' | 'NASIONAL';
+export type ModernAgeClass = 'UMUM' | 'U18' | 'U15' | 'U12' | 'U9';
+export type ModernMatchFormat = 'INDIVIDUAL_PUTRA' | 'INDIVIDUAL_PUTRI' | 'TEAM_PUTRA' | 'TEAM_PUTRI' | 'MIXED_TEAM';
+export type ModernTeamSource = 'REGISTERED_TEAM' | 'AUTO_CLUB' | 'AUTO_REGION';
+
+export interface ModernTournamentConfig {
+  divisions?: ModernDivision[];
+  ageClasses?: ModernAgeClass[];
+  includeIndividual?: boolean;
+  includeTeamPutraPutri?: boolean;
+  includeMixedTeam?: boolean;
+  teamSource?: ModernTeamSource;
+  isIndoor?: boolean;
+  customDistanceOverride?: string;
+}
 
 export interface CategoryConfig {
   registrationFee: number;
@@ -239,6 +267,14 @@ export interface CategoryConfig {
   quota?: number; // Kuota maksimal peserta kategori ini
   customName?: string; // Nama kustom untuk kategori buatan (misal: "Barebow Umum", "Master 50+")
   isCustom?: boolean; // Tanda kategori ini adalah kategori custom
+  // Mode Modern Archery (World Archery)
+  archeryMode?: TournamentArcheryType;
+  isModernLocked?: boolean;
+  waDivision?: ModernDivision;
+  waAgeClass?: ModernAgeClass;
+  waMatchFormat?: ModernMatchFormat;
+  waTeamSource?: ModernTeamSource;
+  waDefaultDistance?: string;
   // Kolom Poin Tertinggi Lembar Skor & Rekap Hasil (Contoh: "10" & "X", "6" & "5", "2" & "1")
   highestScore1?: string; 
   highestScore2?: string;
@@ -352,6 +388,8 @@ export interface AutoTargetConfig {
 export interface TournamentSettings {
   tournamentName: string;
   organizerId: string;
+  archeryType?: TournamentArcheryType;
+  modernConfig?: ModernTournamentConfig;
   isPractice?: boolean;
   archersPerTarget: number;
   totalTargets: number;
