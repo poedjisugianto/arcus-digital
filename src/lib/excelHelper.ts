@@ -298,6 +298,161 @@ export function downloadArcherImportTemplate(
   XLSX.writeFile(wb, 'Template_Import_Peserta_Panahan.xlsx');
 }
 
+interface CategoryAttributes {
+  division: 'RECURVE' | 'COMPOUND' | 'BAREBOW' | 'NASIONAL' | null;
+  age: 'U9' | 'U10' | 'U12' | 'U15' | 'U18' | 'UMUM' | 'MASTER' | null;
+  gender: 'PUTRA' | 'PUTRI' | 'MIXED' | null;
+  format: 'INDIVIDUAL' | 'TEAM' | 'MIXED';
+  tokens: string[];
+}
+
+const FILLER_TOKENS = new Set([
+  'individu',
+  'individual',
+  'panahan',
+  'archery',
+  'kategori',
+  'category',
+  'kelas',
+  'class',
+  'divisi',
+  'division',
+  'kelompok',
+  'usia',
+  'bow',
+  'wa',
+  'dan',
+  'and',
+  'or',
+  'of',
+  'the',
+  'm',
+  'meter'
+]);
+
+function tokenizeCategoryText(input: string): string[] {
+  const normalized = input
+    .toLowerCase()
+    .replace(/([a-z])([0-9])/g, '$1 $2')
+    .replace(/([0-9])([a-z])/g, '$1 $2')
+    .replace(/(dewasa|umum|adult|senior|master|recurve|compound|barebow|nasional|standard)(putra|putri|pa|pi)\b/g, '$1 $2')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+  if (!normalized) return [];
+
+  const rawTokens = normalized.split(/\s+/).filter(Boolean);
+  const merged: string[] = [];
+
+  for (let i = 0; i < rawTokens.length; i++) {
+    const cur = rawTokens[i];
+    const next = rawTokens[i + 1];
+    if ((cur === 'u' || cur === 'under') && next && /^(9|10|12|15|18)$/.test(next)) {
+      merged.push(`u${next}`);
+      i++;
+      continue;
+    }
+    if (/^\d+$/.test(cur) && next === 'm') {
+      merged.push(`${cur}m`);
+      i++;
+      continue;
+    }
+    merged.push(cur);
+  }
+
+  return merged;
+}
+
+function extractCategoryAttributes(input: string): CategoryAttributes {
+  const tokens = tokenizeCategoryText(input);
+  const tokenSet = new Set(tokens);
+  const joined = tokens.join(' ');
+
+  let division: CategoryAttributes['division'] = null;
+  if (tokenSet.has('recurve') || tokenSet.has('rec')) {
+    division = 'RECURVE';
+  } else if (tokenSet.has('compound') || tokenSet.has('comp') || tokenSet.has('cmp')) {
+    division = 'COMPOUND';
+  } else if (tokenSet.has('barebow') || tokenSet.has('bb') || tokenSet.has('bare')) {
+    division = 'BAREBOW';
+  } else if (
+    tokenSet.has('nasional') ||
+    tokenSet.has('standard') ||
+    tokenSet.has('standar') ||
+    tokenSet.has('standardbow') ||
+    tokenSet.has('standarbow') ||
+    tokenSet.has('stdbow')
+  ) {
+    division = 'NASIONAL';
+  }
+
+  let age: CategoryAttributes['age'] = null;
+  if (tokenSet.has('u9')) age = 'U9';
+  else if (tokenSet.has('u10')) age = 'U10';
+  else if (tokenSet.has('u12')) age = 'U12';
+  else if (tokenSet.has('u15')) age = 'U15';
+  else if (tokenSet.has('u18')) age = 'U18';
+  else if (
+    tokenSet.has('dewasa') ||
+    tokenSet.has('umum') ||
+    tokenSet.has('adult') ||
+    tokenSet.has('senior') ||
+    tokenSet.has('open')
+  ) {
+    age = 'UMUM';
+  } else if (tokenSet.has('master') || tokenSet.has('veteran')) {
+    age = 'MASTER';
+  }
+
+  let format: CategoryAttributes['format'] = 'INDIVIDUAL';
+  if (tokenSet.has('mix') || tokenSet.has('mixed') || tokenSet.has('campuran')) {
+    format = 'MIXED';
+  } else if (tokenSet.has('team') || tokenSet.has('beregu') || tokenSet.has('regu')) {
+    format = 'TEAM';
+  }
+
+  let gender: CategoryAttributes['gender'] = null;
+  if (format === 'MIXED') {
+    gender = 'MIXED';
+  } else if (
+    tokenSet.has('putra') ||
+    tokenSet.has('pa') ||
+    tokenSet.has('pria') ||
+    tokenSet.has('men') ||
+    tokenSet.has('man') ||
+    tokenSet.has('male') ||
+    tokenSet.has('laki') ||
+    tokenSet.has('lelaki') ||
+    tokenSet.has('cowok') ||
+    tokenSet.has('boy') ||
+    tokenSet.has('boys') ||
+    /\blaki\s+laki\b/.test(joined)
+  ) {
+    gender = 'PUTRA';
+  } else if (
+    tokenSet.has('putri') ||
+    tokenSet.has('pi') ||
+    tokenSet.has('wanita') ||
+    tokenSet.has('women') ||
+    tokenSet.has('woman') ||
+    tokenSet.has('female') ||
+    tokenSet.has('perempuan') ||
+    tokenSet.has('cewek') ||
+    tokenSet.has('girl') ||
+    tokenSet.has('girls')
+  ) {
+    gender = 'PUTRI';
+  }
+
+  return {
+    division,
+    age,
+    gender,
+    format,
+    tokens: tokens.filter(t => !FILLER_TOKENS.has(t))
+  };
+}
+
 /**
  * Intelligent category matcher against known category list
  */
@@ -305,70 +460,343 @@ function matchCategory(
   rawCat: string,
   categories: { key: string; label: string }[]
 ): { key: string; label: string } {
-  if (!rawCat) {
-    const fallback = categories[0] || { key: 'ADULT_PUTRA', label: 'Dewasa Putra' };
-    return fallback;
+  const trimmedRaw = rawCat.trim();
+  if (!trimmedRaw) {
+    return categories[0] || { key: 'ADULT_PUTRA', label: 'Dewasa Putra' };
   }
 
-  const cleanRaw = rawCat.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  const cleanRaw = trimmedRaw.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-  // 1. Direct key match
-  const directKey = categories.find(c => c.key.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanRaw);
+  // 1. Direct exact key or label match
+  const directKey = categories.find(
+    c => c.key.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanRaw
+  );
   if (directKey) return directKey;
 
-  // 2. Direct label match
-  const directLabel = categories.find(c => c.label.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanRaw);
+  const directLabel = categories.find(
+    c => c.label.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanRaw
+  );
   if (directLabel) return directLabel;
 
-  // 3. Partial or substring match
-  for (const cat of categories) {
-    const keyClean = cat.key.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const labelClean = cat.label.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-    if (cleanRaw.includes(keyClean) || keyClean.includes(cleanRaw)) return cat;
-    if (cleanRaw.includes(labelClean) || labelClean.includes(cleanRaw)) return cat;
+  // 2. Direct token-set equivalence (handles reordered words like "Putri Dewasa" or "U-15 Putra")
+  const rawAttr = extractCategoryAttributes(trimmedRaw);
+  const rawMeaningfulKey = [...new Set(rawAttr.tokens)].sort().join('|');
+  if (rawMeaningfulKey) {
+    const exactTokenMatch = categories.find(c => {
+      const labelTokens = [...new Set(extractCategoryAttributes(c.label).tokens)].sort().join('|');
+      return labelTokens === rawMeaningfulKey;
+    });
+    if (exactTokenMatch) return exactTokenMatch;
   }
 
-  // 4. Common Indonesian Archery aliases
-  if (cleanRaw.includes('dewasaputra') || cleanRaw.includes('umumputra') || cleanRaw.includes('adultputra') || (cleanRaw.includes('dewasa') && cleanRaw.includes('pa'))) {
-    const found = categories.find(c => c.key === 'ADULT_PUTRA');
-    if (found) return found;
-  }
-  if (cleanRaw.includes('dewasaputri') || cleanRaw.includes('umumputri') || cleanRaw.includes('adultputri') || (cleanRaw.includes('dewasa') && cleanRaw.includes('pi'))) {
-    const found = categories.find(c => c.key === 'ADULT_PUTRI');
-    if (found) return found;
-  }
-  if (cleanRaw.includes('u18') && (cleanRaw.includes('putra') || cleanRaw.includes('pa'))) {
-    const found = categories.find(c => c.key === 'U18_PUTRA');
-    if (found) return found;
-  }
-  if (cleanRaw.includes('u18') && (cleanRaw.includes('putri') || cleanRaw.includes('pi'))) {
-    const found = categories.find(c => c.key === 'U18_PUTRI');
-    if (found) return found;
-  }
-  if (cleanRaw.includes('u12') && (cleanRaw.includes('putra') || cleanRaw.includes('pa'))) {
-    const found = categories.find(c => c.key === 'U12_PUTRA');
-    if (found) return found;
-  }
-  if (cleanRaw.includes('u12') && (cleanRaw.includes('putri') || cleanRaw.includes('pi'))) {
-    const found = categories.find(c => c.key === 'U12_PUTRI');
-    if (found) return found;
-  }
-  if (cleanRaw.includes('u9') && (cleanRaw.includes('putra') || cleanRaw.includes('pa'))) {
-    const found = categories.find(c => c.key === 'U9_PUTRA');
-    if (found) return found;
-  }
-  if (cleanRaw.includes('u9') && (cleanRaw.includes('putri') || cleanRaw.includes('pi'))) {
-    const found = categories.find(c => c.key === 'U9_PUTRI');
-    if (found) return found;
+  // 3. Structured attribute scoring (handles abbreviations, aliases, Indonesian/English terms, and WA presets)
+  const categoryAttrs = categories.map(cat => ({
+    cat,
+    attr: extractCategoryAttributes(`${cat.key} ${cat.label}`)
+  }));
+
+  const hasAnyDivisionInEvent = categoryAttrs.some(item => item.attr.division !== null);
+  const hasExactU9InEvent = categoryAttrs.some(item => item.attr.age === 'U9');
+  const hasExactU10InEvent = categoryAttrs.some(item => item.attr.age === 'U10');
+  const hasTeamFormatInEvent = categoryAttrs.some(item => item.attr.format !== 'INDIVIDUAL');
+
+  let bestScore = -1;
+  let bestMatches: { key: string; label: string }[] = [];
+
+  for (const { cat, attr } of categoryAttrs) {
+    if (rawAttr.gender && attr.gender && rawAttr.gender !== attr.gender) {
+      continue;
+    }
+    if (rawAttr.format === 'MIXED' && attr.format !== 'MIXED') {
+      continue;
+    }
+    if (rawAttr.format !== 'MIXED' && attr.format === 'MIXED') {
+      continue;
+    }
+    if (rawAttr.format === 'TEAM' && attr.format !== 'TEAM') {
+      continue;
+    }
+    if (rawAttr.format === 'INDIVIDUAL' && hasTeamFormatInEvent && attr.format === 'TEAM') {
+      continue;
+    }
+
+    if (rawAttr.division && attr.division && rawAttr.division !== attr.division) {
+      continue;
+    }
+    if (
+      rawAttr.division &&
+      !attr.division &&
+      hasAnyDivisionInEvent &&
+      categoryAttrs.some(item => item.attr.division === rawAttr.division)
+    ) {
+      continue;
+    }
+
+    let ageScore = 0;
+    if (rawAttr.age && attr.age) {
+      if (rawAttr.age === attr.age) {
+        ageScore = 60;
+      } else if (
+        (rawAttr.age === 'U9' && attr.age === 'U10' && !hasExactU9InEvent) ||
+        (rawAttr.age === 'U10' && attr.age === 'U9' && !hasExactU10InEvent)
+      ) {
+        ageScore = 25;
+      } else {
+        continue;
+      }
+    }
+
+    let score = ageScore;
+    let matchedAttributes = ageScore > 0 ? 1 : 0;
+
+    if (rawAttr.division && attr.division === rawAttr.division) {
+      score += 60;
+      matchedAttributes++;
+    }
+
+    if (rawAttr.gender && attr.gender === rawAttr.gender) {
+      score += 50;
+      matchedAttributes++;
+    }
+
+    if (rawAttr.format === attr.format) {
+      score += attr.format === 'INDIVIDUAL' ? 10 : 30;
+    }
+
+    const candTokenSet = new Set(attr.tokens);
+    const sharedTokens = rawAttr.tokens.filter(t => candTokenSet.has(t)).length;
+    const maxTokens = Math.max(rawAttr.tokens.length, attr.tokens.length, 1);
+    const overlapRatio = sharedTokens / maxTokens;
+    score += Math.round(overlapRatio * 25);
+
+    const candDistinguishingCount =
+      (attr.division ? 1 : 0) + (attr.age ? 1 : 0) + (attr.gender ? 1 : 0);
+
+    const isConfident =
+      matchedAttributes >= 2 ||
+      (matchedAttributes === 1 && candDistinguishingCount <= 1 && overlapRatio >= 0.5) ||
+      overlapRatio >= 0.85;
+
+    if (!isConfident) continue;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestMatches = [cat];
+    } else if (score === bestScore) {
+      bestMatches.push(cat);
+    }
   }
 
-  // If no match found, keep raw as custom category if available, otherwise return first
-  const fallback = categories[0] || { key: 'ADULT_PUTRA', label: 'Dewasa Putra' };
+  if (bestMatches.length === 1) {
+    return bestMatches[0];
+  }
+
+  if (bestMatches.length > 1) {
+    if (!rawAttr.division) {
+      const nonWaMatch = bestMatches.find(m => !m.key.startsWith('WA_'));
+      if (nonWaMatch) return nonWaMatch;
+    }
+    return bestMatches[0];
+  }
+
+  // Preserve unmatched custom category text instead of overwriting with Dewasa Putra
   return {
-    key: rawCat.trim(),
-    label: rawCat.trim()
+    key: trimmedRaw,
+    label: trimmedRaw
   };
+}
+
+function normalizeGenderInput(rawGender: string): string {
+  const clean = rawGender.trim().toLowerCase().replace(/[^a-z]/g, '');
+  if (!clean) return '';
+  if (
+    clean === 'l' ||
+    clean === 'lk' ||
+    clean === 'laki' ||
+    clean === 'lakilaki' ||
+    clean === 'pria' ||
+    clean === 'm' ||
+    clean === 'male' ||
+    clean === 'men' ||
+    clean === 'man' ||
+    clean === 'boy' ||
+    clean === 'boys' ||
+    clean === 'cowok' ||
+    clean === 'pa' ||
+    clean === 'putra' ||
+    clean === 'lelaki'
+  ) {
+    return 'Putra';
+  }
+  if (
+    clean === 'p' ||
+    clean === 'pr' ||
+    clean === 'perempuan' ||
+    clean === 'wanita' ||
+    clean === 'f' ||
+    clean === 'female' ||
+    clean === 'women' ||
+    clean === 'woman' ||
+    clean === 'girl' ||
+    clean === 'girls' ||
+    clean === 'cewek' ||
+    clean === 'pi' ||
+    clean === 'putri'
+  ) {
+    return 'Putri';
+  }
+  if (clean === 'mix' || clean === 'mixed' || clean === 'campuran') {
+    return 'Campuran';
+  }
+  return rawGender.trim();
+}
+
+function classifyHeaderCell(cellText: string): string | null {
+  const trimmed = cellText.trim();
+  if (!trimmed || trimmed.length > 60) return null;
+  const clean = trimmed.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!clean) return null;
+
+  if (
+    clean.includes('kta') ||
+    clean.includes('idcard') ||
+    clean.includes('fespati') ||
+    clean.includes('perpani') ||
+    clean.includes('anggotano') ||
+    clean === 'noanggota' ||
+    clean.includes('kartuanggota')
+  ) {
+    return 'kta';
+  }
+
+  if (
+    clean.includes('kategori') ||
+    clean.includes('category') ||
+    clean === 'kat' ||
+    clean === 'cat' ||
+    clean === 'kelas' ||
+    clean === 'class' ||
+    clean.includes('kelastanding') ||
+    clean.includes('kelompok') ||
+    clean.includes('nomorlomba') ||
+    clean === 'grup' ||
+    clean === 'group'
+  ) {
+    return 'category';
+  }
+
+  if (
+    clean.includes('divisi') ||
+    clean.includes('division') ||
+    clean === 'busur' ||
+    clean === 'jenisbusur' ||
+    clean === 'bow'
+  ) {
+    return 'division';
+  }
+
+  if (
+    clean === 'gender' ||
+    clean.includes('jeniskelamin') ||
+    clean === 'kelamin' ||
+    clean === 'jk' ||
+    clean === 'sex' ||
+    clean === 'putraputri'
+  ) {
+    return 'gender';
+  }
+
+  if (
+    (clean.includes('daerah') ||
+      clean.includes('region') ||
+      clean.includes('asal') ||
+      clean.includes('kota') ||
+      clean.includes('kabupaten') ||
+      clean.includes('provinsi') ||
+      clean.includes('domisili') ||
+      clean.includes('wilayah') ||
+      clean.includes('pengcab') ||
+      clean.includes('pengprov')) &&
+    !clean.includes('klub') &&
+    !clean.includes('club')
+  ) {
+    return 'region';
+  }
+
+  if (
+    clean.includes('klub') ||
+    clean.includes('club') ||
+    clean.includes('kontingen') ||
+    clean.includes('instansi') ||
+    clean.includes('sekolah')
+  ) {
+    return 'club';
+  }
+
+  if (
+    (clean.includes('nama') ||
+      clean === 'name' ||
+      clean === 'peserta' ||
+      clean === 'archer' ||
+      clean === 'atlet' ||
+      clean === 'athlete') &&
+    !clean.includes('klub') &&
+    !clean.includes('club') &&
+    !clean.includes('kategori') &&
+    !clean.includes('category') &&
+    !clean.includes('daerah') &&
+    !clean.includes('region') &&
+    !clean.includes('kota') &&
+    !clean.includes('kab') &&
+    !clean.includes('provinsi') &&
+    !clean.includes('divisi') &&
+    !clean.includes('division') &&
+    !clean.includes('kelas') &&
+    !clean.includes('class') &&
+    !clean.includes('kelompok') &&
+    !clean.includes('instansi') &&
+    !clean.includes('sekolah') &&
+    !clean.includes('kontingen') &&
+    !clean.includes('ortu') &&
+    !clean.includes('orangtua') &&
+    !clean.includes('wali') &&
+    !clean.includes('pelatih') &&
+    !clean.includes('coach') &&
+    !clean.includes('manager')
+  ) {
+    return 'name';
+  }
+
+  if (clean.includes('bantalan') || clean.includes('target')) {
+    return 'target';
+  }
+
+  if (clean === 'posisi' || clean === 'position' || clean === 'pos' || clean.includes('posisibantalan')) {
+    return 'position';
+  }
+
+  if (clean.includes('gelombang') || clean.includes('wave') || clean.includes('sesi') || clean.includes('session')) {
+    return 'wave';
+  }
+
+  if (
+    clean.includes('telepon') ||
+    clean.includes('phone') ||
+    clean === 'hp' ||
+    clean === 'nohp' ||
+    clean === 'wa' ||
+    clean === 'nowa' ||
+    clean.includes('whatsapp') ||
+    clean.includes('kontak')
+  ) {
+    return 'phone';
+  }
+
+  if (clean.includes('email') || clean.includes('mail') || clean.includes('surel')) {
+    return 'email';
+  }
+
+  return null;
 }
 
 /**
@@ -390,29 +818,52 @@ export async function parseArchersFromExcel(
     throw new Error('File Excel tidak memiliki lembar kerja (worksheet).');
   }
 
-  const sheet = wb.Sheets[wb.SheetNames[0]];
-  const rawData: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, blankrows: false });
+  let sheet = wb.Sheets[wb.SheetNames[0]];
+  let rawData: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, blankrows: false });
+
+  if ((!rawData || rawData.length < 2) && wb.SheetNames.length > 1) {
+    for (const sheetName of wb.SheetNames) {
+      const candidateSheet = wb.Sheets[sheetName];
+      const candidateData: any[][] = XLSX.utils.sheet_to_json(candidateSheet, { header: 1, blankrows: false });
+      if (candidateData && candidateData.length >= 2) {
+        sheet = candidateSheet;
+        rawData = candidateData;
+        break;
+      }
+    }
+  }
 
   if (!rawData || rawData.length === 0) {
     throw new Error('File Excel kosong atau tidak memiliki data.');
   }
 
-  // Find the header row (look within the first 15 rows)
+  // Score candidate header rows in the first 20 rows so title/instruction rows are skipped accurately
   let headerRowIndex = -1;
-  for (let i = 0; i < Math.min(rawData.length, 15); i++) {
+  let bestHeaderScore = 0;
+
+  for (let i = 0; i < Math.min(rawData.length, 20); i++) {
     const row = rawData[i];
     if (!Array.isArray(row)) continue;
-    const rowStr = row.map(c => String(c || '').toLowerCase().trim()).join(' ');
-    if (
-      (rowStr.includes('nama') || rowStr.includes('name') || rowStr.includes('archer') || rowStr.includes('peserta')) &&
-      (rowStr.includes('klub') || rowStr.includes('club') || rowStr.includes('kategori') || rowStr.includes('bantalan') || rowStr.includes('target'))
-    ) {
+
+    const rolesFound = new Set<string>();
+    row.forEach(cell => {
+      const role = classifyHeaderCell(String(cell || ''));
+      if (role) rolesFound.add(role);
+    });
+
+    if (rolesFound.size < 2) continue;
+
+    let score = rolesFound.size * 10;
+    if (rolesFound.has('name')) score += 15;
+    if (rolesFound.has('category') || rolesFound.has('division')) score += 10;
+    if (rolesFound.has('club') || rolesFound.has('region')) score += 5;
+
+    if (score > bestHeaderScore) {
+      bestHeaderScore = score;
       headerRowIndex = i;
-      break;
     }
   }
 
-  // If not found, check if row 0 has strings
   if (headerRowIndex === -1 && rawData.length > 0) {
     headerRowIndex = 0;
   }
@@ -425,6 +876,8 @@ export async function parseArchersFromExcel(
   let clubCol = -1;
   let regionCol = -1;
   let catCol = -1;
+  let divCol = -1;
+  let genderCol = -1;
   let targetCol = -1;
   let posCol = -1;
   let waveCol = -1;
@@ -432,38 +885,35 @@ export async function parseArchersFromExcel(
   let emailCol = -1;
 
   rawHeaders.forEach((h, idx) => {
-    const clean = h.toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (ktaCol === -1 && (clean.includes('kta') || clean.includes('nokta') || clean.includes('nomorkta') || clean.includes('idcard') || clean.includes('fespati') || clean.includes('perpani') || clean.includes('anggotano') || clean === 'noanggota' || clean.includes('kartuanggota'))) {
-      ktaCol = idx;
-    } else if (nameCol === -1 && (clean.includes('nama') || clean === 'name' || clean.includes('peserta') || clean.includes('archer') || clean.includes('atlet'))) {
-      nameCol = idx;
-    } else if (regionCol === -1 && (clean.includes('daerah') || clean.includes('region') || clean.includes('asal') || clean.includes('kota') || clean.includes('kabupaten') || clean.includes('provinsi') || clean.includes('domisili') || clean.includes('wilayah')) && !clean.includes('klub') && !clean.includes('club')) {
-      regionCol = idx;
-    } else if (clubCol === -1 && (clean.includes('klub') || clean.includes('club') || clean.includes('kontingen') || clean.includes('instansi') || clean.includes('sekolah'))) {
-      clubCol = idx;
-    } else if (catCol === -1 && (clean.includes('kategori') || clean.includes('category') || clean.includes('divisi') || clean.includes('kelas'))) {
-      catCol = idx;
-    } else if (targetCol === -1 && (clean.includes('bantalan') || clean.includes('target') || clean === 'no' || clean.includes('targetno'))) {
-      // Avoid matching standard "No" counter column if another column has "bantalan"
-      if (clean === 'no' && rawHeaders.some(other => other.toLowerCase().includes('bantalan') || other.toLowerCase().includes('target'))) {
-        // Skip this "no" column as it's likely a row sequence counter
-      } else {
-        targetCol = idx;
-      }
-    } else if (posCol === -1 && (clean === 'posisi' || clean === 'position' || clean === 'pos' || clean.includes('posisibantalan'))) {
-      posCol = idx;
-    } else if (waveCol === -1 && (clean.includes('gelombang') || clean.includes('wave') || clean.includes('sesi') || clean.includes('session'))) {
-      waveCol = idx;
-    } else if (phoneCol === -1 && (clean.includes('telepon') || clean.includes('phone') || clean.includes('hp') || clean.includes('wa') || clean.includes('whatsapp') || clean.includes('kontak'))) {
-      phoneCol = idx;
-    } else if (emailCol === -1 && (clean.includes('email') || clean.includes('mail') || clean.includes('surel'))) {
-      emailCol = idx;
-    }
+    const role = classifyHeaderCell(h);
+    if (!role) return;
+
+    if (role === 'kta' && ktaCol === -1) ktaCol = idx;
+    else if (role === 'category' && catCol === -1) catCol = idx;
+    else if (role === 'division' && divCol === -1) divCol = idx;
+    else if (role === 'gender' && genderCol === -1) genderCol = idx;
+    else if (role === 'region' && regionCol === -1) regionCol = idx;
+    else if (role === 'club' && clubCol === -1) clubCol = idx;
+    else if (role === 'name' && nameCol === -1) nameCol = idx;
+    else if (role === 'target' && targetCol === -1) targetCol = idx;
+    else if (role === 'position' && posCol === -1) posCol = idx;
+    else if (role === 'wave' && waveCol === -1) waveCol = idx;
+    else if (role === 'phone' && phoneCol === -1) phoneCol = idx;
+    else if (role === 'email' && emailCol === -1) emailCol = idx;
   });
 
-  // Fallbacks by position if headers were generic
-  if (nameCol === -1 && rawHeaders.length > 0) nameCol = 0;
-  if (clubCol === -1 && rawHeaders.length > 1) clubCol = 1;
+  // Fallbacks by position if headers were generic (skip leading sequence column like "No")
+  if (nameCol === -1 && rawHeaders.length > 0) {
+    const firstClean = (rawHeaders[0] || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if ((firstClean === 'no' || firstClean === 'nomor' || firstClean === 'id') && rawHeaders.length > 1) {
+      nameCol = 1;
+    } else {
+      nameCol = 0;
+    }
+  }
+  if (clubCol === -1 && rawHeaders.length > 1) {
+    clubCol = nameCol === 0 ? 1 : nameCol + 1 < rawHeaders.length ? nameCol + 1 : 0;
+  }
 
   const defaultCategory = availableCategories.find(c => c.key === defaultCategoryKey) || availableCategories[0] || { key: 'ADULT_PUTRA', label: 'Dewasa Putra' };
 
@@ -477,17 +927,40 @@ export async function parseArchersFromExcel(
     const rawKta = ktaCol >= 0 ? String(row[ktaCol] || '').trim() : '';
     const rawClub = clubCol >= 0 ? String(row[clubCol] || '').trim() : '';
     const rawRegion = regionCol >= 0 ? String(row[regionCol] || '').trim() : '';
-    const rawCat = catCol >= 0 ? String(row[catCol] || '').trim() : '';
+    const rawCatVal = catCol >= 0 ? String(row[catCol] || '').trim() : '';
+    const rawDivVal = divCol >= 0 ? String(row[divCol] || '').trim() : '';
+    const rawGenderVal = genderCol >= 0 ? normalizeGenderInput(String(row[genderCol] || '')) : '';
     const rawTarget = targetCol >= 0 ? row[targetCol] : undefined;
     const rawPos = posCol >= 0 ? String(row[posCol] || '').trim().toUpperCase() : '';
     const rawWave = waveCol >= 0 ? row[waveCol] : undefined;
     const rawPhone = phoneCol >= 0 ? String(row[phoneCol] || '').trim() : '';
     const rawEmail = emailCol >= 0 ? String(row[emailCol] || '').trim() : '';
 
-    // If completely empty row, ignore
-    if (!rawName && !rawClub && !rawRegion && !rawCat && !rawPhone && !rawKta) return;
+    // Combine division, category, and gender columns cleanly when split across columns
+    const categoryParts: string[] = [];
+    if (rawDivVal) categoryParts.push(rawDivVal);
+    if (rawCatVal) {
+      const catLower = rawCatVal.toLowerCase();
+      if (!rawDivVal || !catLower.includes(rawDivVal.toLowerCase())) {
+        categoryParts.push(rawCatVal);
+      } else {
+        categoryParts.length = 0;
+        categoryParts.push(rawCatVal);
+      }
+    }
+    const combinedBeforeGender = categoryParts.join(' ').trim();
+    if (rawGenderVal) {
+      const existingGender = extractCategoryAttributes(combinedBeforeGender).gender;
+      if (!existingGender) {
+        categoryParts.push(rawGenderVal);
+      }
+    }
+    const effectiveRawCat = categoryParts.join(' ').trim();
 
-    const matchedCat = rawCat ? matchCategory(rawCat, availableCategories) : defaultCategory;
+    // If completely empty row, ignore
+    if (!rawName && !rawClub && !rawRegion && !effectiveRawCat && !rawPhone && !rawKta) return;
+
+    const matchedCat = effectiveRawCat ? matchCategory(effectiveRawCat, availableCategories) : defaultCategory;
 
     let targetNo: number | undefined = undefined;
     if (rawTarget !== undefined && rawTarget !== null && rawTarget !== '') {

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { 
   FileSpreadsheet, 
   UploadCloud, 
@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Archer, ArcheryEvent, CategoryType, GlobalSettings, RegistrationStatus, TournamentSettings } from '../types';
-import { CATEGORY_LABELS, sortCategoriesByAge } from '../constants';
+import { getCategoryDisplayName, sortCategoriesByAge } from '../constants';
 import { 
   downloadArcherImportTemplate, 
   parseArchersFromExcel, 
@@ -52,20 +52,37 @@ export const ArcherImportModal: React.FC<ArcherImportModalProps> = ({
   const [parsedRows, setParsedRows] = useState<ParsedArcherRow[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCategory, setFilterCategory] = useState<string>('ALL');
-  const [defaultCategory, setDefaultCategory] = useState<CategoryType>(CategoryType.ADULT_PUTRA);
+  // Available categories list from active tournament configuration (fallback to standard enum)
+  const availableCategories = useMemo(() => {
+    const fromConfig = settings?.categoryConfigs
+      ? Object.keys(settings.categoryConfigs).filter(cat => cat !== CategoryType.OFFICIAL)
+      : [];
+    const baseCategories =
+      fromConfig.length > 0
+        ? fromConfig
+        : (Object.keys(CategoryType) as CategoryType[]).filter(cat => cat !== CategoryType.OFFICIAL);
+    return sortCategoriesByAge(baseCategories, settings?.categoryConfigs).map(cat => ({
+      key: cat,
+      label: getCategoryDisplayName(cat, settings?.categoryConfigs)
+    }));
+  }, [settings?.categoryConfigs]);
+
+  const [defaultCategory, setDefaultCategory] = useState<string>(() => {
+    const preferred = availableCategories.find(c => c.key === CategoryType.ADULT_PUTRA);
+    return preferred?.key || availableCategories[0]?.key || CategoryType.ADULT_PUTRA;
+  });
+
+  useEffect(() => {
+    if (availableCategories.length === 0) return;
+    if (!availableCategories.some(c => c.key === defaultCategory)) {
+      const preferred = availableCategories.find(c => c.key === CategoryType.ADULT_PUTRA);
+      setDefaultCategory(preferred?.key || availableCategories[0].key);
+    }
+  }, [availableCategories, defaultCategory]);
+
   const [defaultRegion, setDefaultRegion] = useState<string>('');
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Available categories list
-  const availableCategories = useMemo(() => {
-    return sortCategoriesByAge(
-      (Object.keys(CategoryType) as CategoryType[]).filter(cat => cat !== CategoryType.OFFICIAL)
-    ).map(cat => ({
-      key: cat,
-      label: CATEGORY_LABELS[cat] || cat
-    }));
-  }, []);
 
   // Handle template download
   const handleDownloadTemplate = () => {
@@ -240,14 +257,18 @@ export const ArcherImportModal: React.FC<ArcherImportModalProps> = ({
         const orderNum = startOrder + index;
         const registrationNo = `${abbreviation}-${orderNum.toString().padStart(3, '0')}`;
 
-        const isKids = [
-          CategoryType.U18_PUTRA,
-          CategoryType.U18_PUTRI,
-          CategoryType.U12_PUTRA,
-          CategoryType.U12_PUTRI,
-          CategoryType.U9_PUTRA,
-          CategoryType.U9_PUTRI
-        ].includes(row.category as CategoryType);
+        const isKids =
+          [
+            CategoryType.U18_PUTRA,
+            CategoryType.U18_PUTRI,
+            CategoryType.U15_PUTRA,
+            CategoryType.U15_PUTRI,
+            CategoryType.U12_PUTRA,
+            CategoryType.U12_PUTRI,
+            CategoryType.U9_PUTRA,
+            CategoryType.U9_PUTRI
+          ].includes(row.category as CategoryType) ||
+          /_(U18|U15|U12|U10|U9)(_|$)/i.test(row.category);
 
         const platformFee = isKids ? globalSettings.feeKids : globalSettings.feeAdult;
 
@@ -404,7 +425,7 @@ export const ArcherImportModal: React.FC<ArcherImportModalProps> = ({
                 </div>
                 <select
                   value={defaultCategory}
-                  onChange={(e) => setDefaultCategory(e.target.value as CategoryType)}
+                  onChange={(e) => setDefaultCategory(e.target.value)}
                   className="bg-white border border-amber-300 text-slate-800 font-bold text-xs rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-amber-500/20"
                 >
                   {availableCategories.map(cat => (
@@ -600,6 +621,17 @@ export const ArcherImportModal: React.FC<ArcherImportModalProps> = ({
                         {cat.label}
                       </option>
                     ))}
+                    {Array.from(
+                      new Map(
+                        parsedRows
+                          .filter(r => r.category && !availableCategories.some(c => c.key === r.category))
+                          .map(r => [r.category, r.categoryLabel || r.category])
+                      ).entries()
+                    ).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
                   </select>
 
                   <button
@@ -688,6 +720,11 @@ export const ArcherImportModal: React.FC<ArcherImportModalProps> = ({
                               onChange={(e) => handleRowCategoryChange(row.tempId, e.target.value)}
                               className="bg-slate-50 border border-slate-200 text-slate-900 text-[11px] font-bold rounded-lg px-2 py-1 outline-none focus:ring-2 focus:ring-emerald-500/20 max-w-[180px]"
                             >
+                              {!availableCategories.some(c => c.key === row.category) && row.category && (
+                                <option value={row.category}>
+                                  {row.categoryLabel || row.category}
+                                </option>
+                              )}
                               {availableCategories.map(cat => (
                                 <option key={cat.key} value={cat.key}>
                                   {cat.label}
