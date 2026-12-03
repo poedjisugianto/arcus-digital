@@ -243,7 +243,7 @@ export type TournamentFlowMode = 'RANKING_POINTS_STAGE' | 'DIRECT_SHOOT_OFF';
 
 export type TournamentArcheryType = 'MODERN_WA' | 'TRADITIONAL';
 export type ModernDivision = 'RECURVE' | 'COMPOUND' | 'BAREBOW' | 'NASIONAL';
-export type ModernAgeClass = 'UMUM' | 'U18' | 'U15' | 'U12' | 'U9';
+export type ModernAgeClass = 'UMUM' | 'U18' | 'U15' | 'U12' | 'U10';
 export type ModernMatchFormat = 'INDIVIDUAL_PUTRA' | 'INDIVIDUAL_PUTRI' | 'TEAM_PUTRA' | 'TEAM_PUTRI' | 'MIXED_TEAM';
 export type ModernTeamSource = 'REGISTERED_TEAM' | 'AUTO_CLUB' | 'AUTO_REGION';
 

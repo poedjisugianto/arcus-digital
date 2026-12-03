@@ -20,7 +20,7 @@ export const MODERN_AGE_LABELS: Record<ModernAgeClass, string> = {
   U18: 'U-18',
   U15: 'U-15',
   U12: 'U-12',
-  U9: 'U-9'
+  U10: 'U-10'
 };
 
 export const MODERN_FORMAT_LABELS: Record<ModernMatchFormat, string> = {
@@ -43,7 +43,7 @@ export function getDefaultWADistance(
   isIndoor: boolean = false
 ): string {
   if (isIndoor) {
-    return ageClass === 'U12' || ageClass === 'U9' ? '12m' : '18m';
+    return ageClass === 'U12' || ageClass === 'U10' || (ageClass as string) === 'U9' ? '12m' : '18m';
   }
   switch (division) {
     case 'RECURVE':
@@ -84,11 +84,11 @@ export function getModernWATargetType(
     case 'COMPOUND':
       return TargetType.FACE_80;
     case 'RECURVE':
-      return ageClass === 'U15' || ageClass === 'U12' || ageClass === 'U9'
+      return ageClass === 'U15' || ageClass === 'U12' || ageClass === 'U10' || (ageClass as string) === 'U9'
         ? TargetType.FACE_80
         : TargetType.FACE_122;
     case 'BAREBOW':
-      return ageClass === 'U12' || ageClass === 'U9'
+      return ageClass === 'U12' || ageClass === 'U10' || (ageClass as string) === 'U9'
         ? TargetType.FACE_80
         : TargetType.FACE_122;
     case 'NASIONAL':
@@ -278,10 +278,11 @@ export function generateModernCategoryConfigs(
     modernConfig.divisions && modernConfig.divisions.length > 0
       ? modernConfig.divisions
       : ['RECURVE'];
-  const ageClasses: ModernAgeClass[] =
+  const rawAges: ModernAgeClass[] =
     modernConfig.ageClasses && modernConfig.ageClasses.length > 0
-      ? modernConfig.ageClasses
+      ? modernConfig.ageClasses.map(a => ((a as string) === 'U9' ? 'U10' : a))
       : ['UMUM'];
+  const ageClasses: ModernAgeClass[] = Array.from(new Set(rawAges));
 
   const formats: ModernMatchFormat[] = [];
   if (modernConfig.includeIndividual !== false) {

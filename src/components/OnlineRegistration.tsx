@@ -552,7 +552,7 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
       const isKids = [
         CategoryType.U18_PUTRA, CategoryType.U18_PUTRI, CategoryType.U15_PUTRA, CategoryType.U15_PUTRI,
         CategoryType.U12_PUTRA, CategoryType.U12_PUTRI, CategoryType.U9_PUTRA, CategoryType.U9_PUTRI,
-      ].includes(formData.category as CategoryType) || /_(U18|U15|U12|U9)_/.test(formData.category);
+      ].includes(formData.category as CategoryType) || /_(U18|U15|U12|U10|U9)_/.test(formData.category);
 
       const platformFee = isKids ? globalSettings.feeKids : globalSettings.feeAdult;
       const totalPaid = regFee;
@@ -602,7 +602,7 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
       const registrationNo = `${abbreviation}-TM-${orderNum.toString().padStart(3, '0')}`;
       const config = event.settings?.categoryConfigs?.[teamFormData.category as CategoryType];
       const regFee = config?.registrationFee || 0;
-      const isKids = /_(U18|U15|U12|U9)_/.test(teamFormData.category);
+      const isKids = /_(U18|U15|U12|U10|U9)_/.test(teamFormData.category);
       const platformFee = isKids ? globalSettings.feeKids : globalSettings.feeAdult;
       const totalPaid = regFee;
 
@@ -687,7 +687,7 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
         const isKids = [
           CategoryType.U18_PUTRA, CategoryType.U18_PUTRI, CategoryType.U15_PUTRA, CategoryType.U15_PUTRI,
           CategoryType.U12_PUTRA, CategoryType.U12_PUTRI, CategoryType.U9_PUTRA, CategoryType.U9_PUTRI,
-        ].includes(member.category as CategoryType) || /_(U18|U15|U12|U9)_/.test(member.category);
+        ].includes(member.category as CategoryType) || /_(U18|U15|U12|U10|U9)_/.test(member.category);
 
         const platformFee = isKids ? globalSettings.feeKids : globalSettings.feeAdult;
         const totalPaid = regFee;
@@ -987,10 +987,10 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                                 category: formData.regType === 'OFFICIAL' ? 'OFFICIAL' : formData.category,
                                 club: formData.club || '-',
                                 totalPaid: ((formData.regType === 'OFFICIAL' ? event.settings?.officialFee : event.settings?.categoryConfigs?.[formData.category as CategoryType]?.registrationFee) || 0),
-                                platformFee: [
+                                platformFee: ([
                                   CategoryType.U18_PUTRA, CategoryType.U18_PUTRI, CategoryType.U15_PUTRA, CategoryType.U15_PUTRI,
                                   CategoryType.U12_PUTRA, CategoryType.U12_PUTRI, CategoryType.U9_PUTRA, CategoryType.U9_PUTRI,
-                                ].includes(formData.category as CategoryType) ? globalSettings.feeKids : globalSettings.feeAdult,
+                                ].includes(formData.category as CategoryType) || /_(U18|U15|U12|U10|U9)_/.test(formData.category)) ? globalSettings.feeKids : globalSettings.feeAdult,
                                 status: formData.paymentType === 'GATEWAY' ? RegistrationStatus.APPROVED : RegistrationStatus.PENDING,
                                 paymentType: formData.paymentType,
                                 timestamp: Date.now()
@@ -1016,7 +1016,7 @@ export default function OnlineRegistration({ event, globalSettings, onRegister, 
                                 const isKids = [
                                   CategoryType.U18_PUTRA, CategoryType.U18_PUTRI, CategoryType.U15_PUTRA, CategoryType.U15_PUTRI,
                                   CategoryType.U12_PUTRA, CategoryType.U12_PUTRI, CategoryType.U9_PUTRA, CategoryType.U9_PUTRI,
-                                ].includes(m.category as CategoryType);
+                                ].includes(m.category as CategoryType) || /_(U18|U15|U12|U10|U9)_/.test(m.category);
                                 const pFee = isKids ? globalSettings.feeKids : globalSettings.feeAdult;
                                 return {
                                   id: `temp_inv_${idx}`,

@@ -2520,10 +2520,13 @@ const AdminPanel: React.FC<Props> = ({
             };
 
             const toggleAgeClass = (age: ModernAgeClass) => {
-              const exists = modernConf.ageClasses.includes(age);
+              const normalizedAges: ModernAgeClass[] = Array.from(
+                new Set((modernConf.ageClasses || []).map(a => ((a as string) === 'U9' ? 'U10' : a)))
+              );
+              const exists = normalizedAges.includes(age);
               const nextAges = exists
-                ? modernConf.ageClasses.filter(a => a !== age)
-                : [...modernConf.ageClasses, age];
+                ? normalizedAges.filter(a => a !== age)
+                : [...normalizedAges, age];
               if (nextAges.length === 0) {
                 toast.error('Pilih minimal 1 kelompok usia.');
                 return;
@@ -2675,7 +2678,9 @@ const AdminPanel: React.FC<Props> = ({
                         </span>
                         <div className="flex flex-wrap gap-2">
                           {(Object.keys(MODERN_AGE_LABELS) as ModernAgeClass[]).map(age => {
-                            const selected = modernConf.ageClasses.includes(age);
+                            const selected =
+                              modernConf.ageClasses.includes(age) ||
+                              (age === 'U10' && (modernConf.ageClasses as string[]).includes('U9'));
                             return (
                               <button
                                 key={age}

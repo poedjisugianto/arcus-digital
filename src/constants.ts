@@ -81,7 +81,7 @@ function getCategorySortTuple(
   const cfg = categoryConfigs?.[cat];
   const displayLabel = cfg?.customName || CATEGORY_LABELS[cat] || cat;
 
-  // Modern World Archery categories: group by division, then age ascending (U9 -> U12 -> U15 -> U18 -> UMUM), then format
+  // Modern World Archery categories: group by division, then age ascending (U9/U10 -> U12 -> U15 -> U18 -> UMUM), then format
   if (cat.startsWith('WA_') || cfg?.waDivision) {
     const parts = cat.split('_');
     const rawDivision = (cfg?.waDivision || (parts[0] === 'WA' ? parts[1] : '') || '').toUpperCase();
