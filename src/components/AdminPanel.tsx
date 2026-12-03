@@ -338,6 +338,24 @@ const AdminPanel: React.FC<Props> = ({
     setLocalSettings(prev => {
       const newConfigs = { ...(prev.categoryConfigs || {}) };
       delete newConfigs[cat];
+
+      if (prev.archeryType === 'MODERN_WA' && prev.modernConfig && String(cat).startsWith('WA_')) {
+        const remainingWA = Object.entries(newConfigs).filter(
+          ([k, v]) => v && (k.startsWith('WA_') || v.isModernLocked)
+        );
+        const activeDivs = new Set(remainingWA.map(([, v]) => v?.waDivision).filter(Boolean));
+        const activeAges = new Set(remainingWA.map(([, v]) => v?.waAgeClass).filter(Boolean));
+        return {
+          ...prev,
+          categoryConfigs: newConfigs,
+          modernConfig: {
+            ...prev.modernConfig,
+            divisions: prev.modernConfig.divisions.filter(d => activeDivs.has(d)),
+            ageClasses: prev.modernConfig.ageClasses.filter(a => activeAges.has(a))
+          }
+        };
+      }
+
       return { ...prev, categoryConfigs: newConfigs };
     });
     setIsDirty(true);
@@ -2449,8 +2467,44 @@ const AdminPanel: React.FC<Props> = ({
             const modernConf: ModernTournamentConfig = localSettings.modernConfig || getDefaultModernTournamentConfig();
 
             const updateModernConf = (patch: Partial<ModernTournamentConfig>) => {
-              const nextConf = { ...modernConf, ...patch };
-              updateSettings({ modernConfig: nextConf });
+              setLocalSettings(prev => {
+                const prevConf = prev.modernConfig || getDefaultModernTournamentConfig();
+                const nextConf = { ...prevConf, ...patch };
+
+                if (prev.archeryType !== 'MODERN_WA') {
+                  return { ...prev, modernConfig: nextConf };
+                }
+
+                const prevOverride = prevConf.customDistanceOverride?.trim();
+                const clearedOverride =
+                  patch.customDistanceOverride !== undefined &&
+                  patch.customDistanceOverride.trim() === '';
+
+                const cleanedExisting: Record<string, CategoryConfig> = {};
+                Object.entries(prev.categoryConfigs || {}).forEach(([k, v]) => {
+                  if (!v) return;
+                  if (clearedOverride && prevOverride && v.distance === prevOverride && v.waDefaultDistance) {
+                    cleanedExisting[k] = { ...v, distance: v.waDefaultDistance };
+                  } else {
+                    cleanedExisting[k] = v;
+                  }
+                });
+
+                const nextConfigs = generateModernCategoryConfigs(nextConf, cleanedExisting);
+                return {
+                  ...prev,
+                  modernConfig: nextConf,
+                  categoryConfigs: nextConfigs,
+                  ...(patch.isIndoor !== undefined
+                    ? {
+                        totalArrows: nextConf.isIndoor ? 30 : 72,
+                        arrowsPerEnd: nextConf.isIndoor ? 3 : 6,
+                        totalEnds: nextConf.isIndoor ? 10 : 12
+                      }
+                    : {})
+                };
+              });
+              setIsDirty(true);
             };
 
             const toggleDivision = (div: ModernDivision) => {
@@ -2757,7 +2811,7 @@ const AdminPanel: React.FC<Props> = ({
 
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-200">
                         <p className="text-[10px] font-semibold text-slate-600">
-                          Klik tombol di kanan untuk membuat/memperbarui daftar kategori. Jarak tiap kategori juga tetap dapat diubah manual pada kartu di bawah.
+                          Setiap divisi, usia, atau nomor yang diaktifkan/dinonaktifkan otomatis memperbarui daftar kategori di bawah. Jangan lupa klik <strong>Simpan Konfigurasi</strong> untuk menyimpan ke server.
                         </p>
                         <button
                           type="button"
@@ -2765,7 +2819,7 @@ const AdminPanel: React.FC<Props> = ({
                           className="px-5 py-3 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all shrink-0"
                         >
                           <Zap className="w-4 h-4" />
-                          <span>Terapkan Divisi &amp; Kategori Modern</span>
+                          <span>Sinkronkan Ulang Kategori Modern</span>
                         </button>
                       </div>
                     </div>

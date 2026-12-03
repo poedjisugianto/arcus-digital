@@ -220,9 +220,10 @@ export function createModernWACategoryConfig(params: {
   const isMixed = matchFormat === 'MIXED_TEAM';
   const isCompound = division === 'COMPOUND';
   const waDefaultDistance = getDefaultWADistance(division, ageClass, isIndoor);
+  const existingWasDefault = !existing?.distance || existing.distance === existing.waDefaultDistance;
   const resolvedDistance =
     (customDistance && customDistance.trim()) ||
-    (existing?.distance && existing.distance.trim()) ||
+    (!existingWasDefault && existing?.distance && existing.distance.trim()) ||
     waDefaultDistance;
 
   // World Archery standard qualification: 12 ends x 6 arrows (72 arrows outdoor), or 10 ends x 3 arrows indoor

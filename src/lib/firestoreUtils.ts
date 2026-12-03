@@ -185,7 +185,9 @@ export function mergeCertificateConfig(
 }
 
 /**
- * Deep merge tournament settings ensuring categoryConfigs, certificateConfig, and sub-configs are never lost
+ * Deep merge tournament settings ensuring certificateConfig and sub-configs are preserved,
+ * while treating an explicitly provided incoming.categoryConfigs map as authoritative
+ * so deleted categories or deactivated Modern Archery divisions are never resurrected.
  */
 export function mergeTournamentSettings(
   existing?: Partial<TournamentSettings> | null,
@@ -200,7 +202,15 @@ export function mergeTournamentSettings(
     }
   }
 
-  const mergedConfigs = mergeCategoryConfigs(base.categoryConfigs, next.categoryConfigs);
+  const hasIncomingCategoryConfigs =
+    next.categoryConfigs !== undefined &&
+    next.categoryConfigs !== null &&
+    typeof next.categoryConfigs === 'object';
+
+  const mergedConfigs = hasIncomingCategoryConfigs
+    ? { ...next.categoryConfigs }
+    : mergeCategoryConfigs(base.categoryConfigs, undefined);
+
   const mergedCertificateConfig = mergeCertificateConfig(base.certificateConfig, next.certificateConfig);
 
   const result: any = {

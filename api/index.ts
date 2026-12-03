@@ -1601,10 +1601,10 @@ app.get("/api/public-events", async (req, res) => {
         const settings = {
           ...(eventData.settings || eventData || {}),
           ...(rawData.settings || {}),
-          categoryConfigs: {
-            ...((eventData.settings && eventData.settings.categoryConfigs) || {}),
-            ...((rawData.settings && rawData.settings.categoryConfigs) || {})
-          }
+          categoryConfigs:
+            rawData.settings?.categoryConfigs !== undefined
+              ? { ...(rawData.settings.categoryConfigs || {}) }
+              : { ...((eventData.settings && eventData.settings.categoryConfigs) || {}) }
         };
 
         if (status !== 'DELETED') {
@@ -1648,10 +1648,10 @@ app.get("/api/public-events", async (req, res) => {
         const settings = {
           ...(baseData.settings || baseData || {}),
           ...(transformed.settings || {}),
-          categoryConfigs: {
-            ...((baseData.settings && baseData.settings.categoryConfigs) || {}),
-            ...((transformed.settings && transformed.settings.categoryConfigs) || {})
-          }
+          categoryConfigs:
+            transformed.settings?.categoryConfigs !== undefined
+              ? { ...(transformed.settings.categoryConfigs || {}) }
+              : { ...((baseData.settings && baseData.settings.categoryConfigs) || {}) }
         };
         
         if (status !== 'DELETED') {
@@ -1916,10 +1916,10 @@ app.get("/api/event-details/:id", async (req, res) => {
       const settings = {
         ...(base.settings || base || {}),
         ...(data.settings || {}),
-        categoryConfigs: {
-          ...((base.settings && base.settings.categoryConfigs) || {}),
-          ...((data.settings && data.settings.categoryConfigs) || {})
-        }
+        categoryConfigs:
+          data.settings?.categoryConfigs !== undefined
+            ? { ...(data.settings.categoryConfigs || {}) }
+            : { ...((base.settings && base.settings.categoryConfigs) || {}) }
       };
       const status = (data.status || base.status || 'DRAFT').toString().toUpperCase();
 
@@ -2027,10 +2027,10 @@ app.get("/api/event-details/:id", async (req, res) => {
         const settings = {
           ...(base.settings || base || {}),
           ...(transformedData.settings || {}),
-          categoryConfigs: {
-            ...((base.settings && base.settings.categoryConfigs) || {}),
-            ...((transformedData.settings && transformedData.settings.categoryConfigs) || {})
-          }
+          categoryConfigs:
+            transformedData.settings?.categoryConfigs !== undefined
+              ? { ...(transformedData.settings.categoryConfigs || {}) }
+              : { ...((base.settings && base.settings.categoryConfigs) || {}) }
         };
         const status = (transformedData.status || base.status || 'DRAFT').toString().toUpperCase();
 
@@ -2138,10 +2138,10 @@ app.post("/api/events/:eventId/settings", async (req, res) => {
   };
 
   const mergeEventSettings = (baseObj: any, incomingObj: any) => {
-    const mergedCategoryConfigs = {
-      ...(baseObj?.categoryConfigs || {}),
-      ...(incomingObj?.categoryConfigs || {})
-    };
+    const mergedCategoryConfigs =
+      incomingObj?.categoryConfigs !== undefined && incomingObj?.categoryConfigs !== null
+        ? { ...(incomingObj.categoryConfigs || {}) }
+        : { ...(baseObj?.categoryConfigs || {}) };
     const mergedCertificateConfig =
       baseObj?.certificateConfig || incomingObj?.certificateConfig
         ? {
